@@ -1,0 +1,939 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { router } from '@forge/bridge';
+import { call } from './api.js';
+import {
+  Logo,
+  Tabs,
+  Card,
+  Kpi,
+  Ring,
+  Bars,
+  TrustBar,
+  Button,
+  Icon,
+  Lozenge,
+  Spinner,
+  ErrorBanner,
+  Empty,
+  Avatar,
+  CopyButton,
+  useResource,
+  useToast,
+  VerdictLozenge,
+} from './ui.jsx';
+import { Timeline, RequestCard, MandateRow, ReviewActions, openGrantModal } from './components.jsx';
+import { KIND_LABEL, CHANNEL_LABEL, timeAgo, describeChange, fullDate } from './format.js';
+
+function remembered() {
+  try {
+    return window.localStorage.getItem('cs-project');
+  } catch {
+    return null;
+  }
+}
+
+export function Console({ boot, initialProject, adminMode }) {
+  const projects = boot.projects || [];
+  const saved = remembered();
+  const [projectKey, setProjectKey] = useState(
+    initialProject || (saved && projects.some((p) => p.key === saved) ? saved : projects[0]?.key) || '',
+  );
+  const [tab, setTab] = useState(adminMode ? 'settings' : 'overview');
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    try {
+      if (projectKey) window.localStorage.setItem('cs-project', projectKey);
+    } catch {
+      /* storage can be unavailable inside the iframe */
+    }
+  }, [projectKey]);
+  const overview = useResource(() => (projectKey ? call('project.overview', { projectKey, days: 30 }) : Promise.resolve(null)), [projectKey, tick]);
+  const refresh = () => setTick((t) => t + 1);
+  const o = overview.data;
+  const tabs = [
+    { id: 'overview', label: 'Overview', icon: 'eye' },
+    { id: 'inbox', label: 'Inbox', icon: 'inbox', count: o?.pending?.length || 0, tone: 'hot' },
+    { id: 'review', label: 'Needs a decision', icon: 'alert', count: o?.reviewQueue?.length || 0, tone: 'bad' },
+    { id: 'mandates', label: 'Mandates', icon: 'shield', count: o?.activeMandates || 0 },
+    { id: 'ledger', label: 'Ledger', icon: 'list' },
+    { id: 'releases', label: 'Releases', icon: 'rocket' },
+    { id: 'connect', label: 'Connect agents', icon: 'plug' },
+    { id: 'settings', label: 'Settings', icon: 'sliders' },
+  ];
+  return (
+    <div className="cs-page">
+      <div className="cs-header">
+        <Logo />
+        <div>
+          <h1 className="cs-title">Countersign</h1>
+          <p className="cs-tagline">Every agent change in Jira, traced to the human who pressed go.</p>
+        </div>
+        <div className="cs-header-right">
+          {initialProject ? (
+            <Lozenge tone="info">{initialProject}</Lozenge>
+          ) : (
+            <select className="cs-select" style={{ width: 240 }} value={projectKey} onChange={(e) => setProjectKey(e.target.value)} aria-label="Project">
+              {projects.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.name} ({p.key})
+                </option>
+              ))}
+            </select>
+          )}
+          <Button icon="refresh" onClick={refresh} loading={overview.loading} aria-label="Refresh">
+            Refresh
+          </Button>
+        </div>
+      </div>
+      <Tabs tabs={tabs} value={tab} onChange={setTab} />
+      {!projectKey ? (
+        <Empty title="No projects yet">Create a Jira project, then come back to see who pressed go.</Empty>
+      ) : overview.error ? (
+        <ErrorBanner error={overview.error} onRetry={overview.reload} />
+      ) : tab === 'overview' ? (
+        <Overview o={o} loading={overview.loading} projectKey={projectKey} boot={boot} goTo={setTab} refresh={refresh} />
+      ) : tab === 'inbox' ? (
+        <Inbox projectKey={projectKey} refresh={refresh} tick={tick} />
+      ) : tab === 'review' ? (
+        <Review o={o} loading={overview.loading} refresh={refresh} />
+      ) : tab === 'mandates' ? (
+        <Mandates projectKey={projectKey} boot={boot} refresh={refresh} tick={tick} />
+      ) : tab === 'ledger' ? (
+        <Ledger projectKey={projectKey} tick={tick} refresh={refresh} />
+      ) : tab === 'releases' ? (
+        <Releases projectKey={projectKey} boot={boot} />
+      ) : tab === 'connect' ? (
+        <Connect boot={boot} projectKey={projectKey} />
+      ) : (
+        <Settings boot={boot} />
+      )}
+    </div>
+  );
+}
+
+// ---------- overview ----------
+
+function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
+  if (!o) return <Spinner label="Reading the last 30 days of changes" />;
+  const s = o.summary;
+  // Offer the guided demo until the project has real agent activity to look at.
+  const noAgents = s.agentChanges < 5;
+  return (
+    <div className="cs-stack">
+      <Card className="cs-hero">
+        <Ring value={s.coverage} size={104} />
+        <div>
+          <h2>
+            {s.agentChanges
+              ? `${s.authorized} of ${s.agentChanges} agent changes in ${projectKey} trace back to a person`
+              : `No agent has changed ${projectKey} in the last 30 days`}
+          </h2>
+          <p>
+            {s.needsReview
+              ? `${s.needsReview} agent change${s.needsReview === 1 ? '' : 's'} went through with nobody’s sign-off. `
+              : s.agentChanges
+                ? 'Every agent change was countersigned or covered by a mandate. '
+                : 'When automations, apps or AI agents start changing work here, Countersign shows who authorized each change. '}
+            {o.pending.length ? `${o.pending.length} request${o.pending.length === 1 ? ' is' : 's are'} waiting for a countersign.` : ''}
+          </p>
+          <div className="cs-row cs-mt-s">
+            {o.pending.length ? (
+              <Button appearance="purple" icon="inbox" onClick={() => goTo('inbox')}>
+                Review {o.pending.length} request{o.pending.length === 1 ? '' : 's'}
+              </Button>
+            ) : null}
+            {s.needsReview ? (
+              <Button appearance="danger" icon="alert" onClick={() => goTo('review')}>
+                Decide on {s.needsReview} change{s.needsReview === 1 ? '' : 's'}
+              </Button>
+            ) : null}
+            <Button icon="plug" onClick={() => goTo('connect')}>
+              Connect an AI agent
+            </Button>
+          </div>
+        </div>
+        <div className="cs-faint" style={{ textAlign: 'right' }}>
+          {o.issuesScanned} work items scanned
+          <br />
+          last 30 days
+        </div>
+      </Card>
+
+      {noAgents ? <DemoCard projectKey={projectKey} boot={boot} onDone={refresh} /> : null}
+
+      <div className="cs-grid kpis">
+        <Kpi label="Agent changes" value={s.agentChanges} hint={`${s.total} changes in total`} />
+        <Kpi label="Authorized by a person" value={s.authorized} tone="good" hint={`${s.counts.countersigned} countersigned · ${s.counts.mandated} mandated`} />
+        <Kpi label="No human sign-off" value={s.needsReview} tone={s.needsReview ? 'bad' : ''} hint={`${s.reviewed} already reviewed`} />
+        <Kpi label="Awaiting countersign" value={o.pending.length} tone={o.pending.length ? 'purple' : ''} hint="agents asked first" />
+        <Kpi label="Active mandates" value={o.activeMandates} hint="human signatures in force" />
+      </div>
+
+      <div className="cs-grid two">
+        <Card>
+          <div className="cs-row between">
+            <div>
+              <h3>Who changed {projectKey}, day by day</h3>
+              <p className="cs-sub">Last 14 days</p>
+            </div>
+          </div>
+          <div className="cs-mt">
+            <Bars series={s.series} />
+          </div>
+        </Card>
+        <Card>
+          <h3>Agents at work</h3>
+          <p className="cs-sub">Trust = share of an agent’s changes a person authorized</p>
+          <div className="cs-mt">
+            {s.agents.length ? (
+              s.agents.slice(0, 6).map((a) => (
+                <div key={a.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--cs-border)' }}>
+                  <div className="cs-row">
+                    <Avatar name={a.name} kind={a.kind} small />
+                    <span className="cs-strong cs-ellipsis" style={{ maxWidth: 180 }}>
+                      {a.name}
+                    </span>
+                    <span className="cs-tag">{KIND_LABEL[a.kind] || 'Agent'}</span>
+                    <span className="cs-spacer" />
+                    <span className={a.trust >= 90 ? 'cs-strong' : ''} style={{ color: a.trust >= 90 ? 'var(--cs-ok)' : a.trust >= 60 ? 'var(--cs-warn)' : 'var(--cs-bad)' }}>
+                      {a.trust}%
+                    </span>
+                  </div>
+                  <div className="cs-mt-s">
+                    <TrustBar authorized={a.authorized} unauthorized={a.unauthorized} />
+                  </div>
+                  <div className="cs-faint cs-mt-s">
+                    {a.total} change{a.total === 1 ? '' : 's'} on {a.issues} work item{a.issues === 1 ? '' : 's'} · last {timeAgo(a.lastSeen)}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <p className="cs-muted">No agent activity yet.</p>
+            )}
+          </div>
+        </Card>
+      </div>
+
+      <div className="cs-grid two">
+        <Card>
+          <h3>Latest agent activity</h3>
+          <p className="cs-sub">Each change, and the person behind it</p>
+          <div className="cs-mt">
+            {o.recentAgentChanges.length ? (
+              <Timeline entries={o.recentAgentChanges} showIssue compact onChanged={refresh} />
+            ) : (
+              <p className="cs-muted">Nothing yet.</p>
+            )}
+          </div>
+        </Card>
+        <Card>
+          <h3>Signatures</h3>
+          <p className="cs-sub">Countersign’s own audit trail: who granted, approved, declined and reviewed</p>
+          <div className="cs-mt">
+            {o.audit.length ? (
+              o.audit.map((a) => (
+                <div key={a.id} className="cs-mini">
+                  <Icon name={a.type.includes('denied') || a.type.includes('revoked') ? 'x' : a.type.includes('request.created') ? 'clock' : 'pen'} size={16} color="var(--cs-ink-purple)" />
+                  <div>
+                    <b>{a.byName}</b> {AUDIT_VERB[a.type] || a.type} <span className="cs-muted">{a.subject}</span>
+                    <div className="cs-faint">
+                      {timeAgo(a.ts)}
+                      {a.detail ? ` · ${a.detail}` : ''}
+                    </div>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <p className="cs-muted">No signatures yet.</p>
+            )}
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+const AUDIT_VERB = {
+  'mandate.granted': 'granted a mandate:',
+  'mandate.revoked': 'revoked a mandate:',
+  'request.created': 'asked to',
+  'request.approved': 'countersigned:',
+  'request.denied': 'declined:',
+  'change.reverted': 'reverted',
+  'change.acknowledged': 'countersigned after the fact:',
+  'report.published': 'published',
+};
+
+// ---------- demo ----------
+
+const STEP_LABEL = {
+  setup: 'Create four work items in a demo release',
+  mandate: 'Grant release-bot a narrow, 7-day mandate',
+  agent: 'release-bot acts: one change allowed, two blocked and routed to you',
+  rogue: 'A rogue script bypasses Countersign (simulated)',
+  human: 'A person makes an ordinary change',
+};
+
+function DemoCard({ projectKey, boot, onDone }) {
+  const toast = useToast();
+  const [running, setRunning] = useState(false);
+  const [done, setDone] = useState([]);
+  const [log, setLog] = useState([]);
+  const run = async () => {
+    setRunning(true);
+    setDone([]);
+    let state = { projectKey, log: [] };
+    try {
+      for (const step of boot.demoSteps) {
+        state = await call('demo.step', { step, state });
+        setDone((d) => [...d, step]);
+        setLog(state.log || []);
+      }
+      toast('Demo ready: open the Countersign inbox to decide on the requests');
+      onDone?.();
+    } catch (err) {
+      toast(err.message, 'bad');
+    } finally {
+      setRunning(false);
+    }
+  };
+  return (
+    <Card>
+      <div className="cs-row" style={{ alignItems: 'flex-start' }}>
+        <div style={{ flex: 1 }}>
+          <h3>See Countersign in action</h3>
+          <p className="cs-sub">
+            Runs a short, real scenario in {projectKey}: it creates work items and lets a demo agent act through the same gateway Rovo and MCP agents use. Nothing is faked except the rogue script, which is clearly labeled.
+          </p>
+          <ol className="cs-steps cs-mt">
+            {boot.demoSteps.map((s) => (
+              <li key={s} className={done.includes(s) ? 'done' : ''}>
+                {STEP_LABEL[s]}
+              </li>
+            ))}
+          </ol>
+          {log.length ? (
+            <div className="cs-code">{log.map((l) => `• ${l}`).join('\n')}</div>
+          ) : null}
+        </div>
+        <Button appearance="purple" icon="sparkle" loading={running} onClick={run}>
+          Run the demo in {projectKey}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+// ---------- inbox ----------
+
+function Inbox({ projectKey, refresh, tick }) {
+  const res = useResource(() => call('requests.list', { projectKey }), [projectKey, tick]);
+  if (res.loading && !res.data) return <Spinner />;
+  if (res.error) return <ErrorBanner error={res.error} onRetry={res.reload} />;
+  const pending = res.data.filter((r) => r.status === 'pending');
+  const decided = res.data.filter((r) => r.status !== 'pending').slice(0, 20);
+  const onDecided = () => {
+    res.reload();
+    refresh();
+  };
+  return (
+    <div className="cs-stack">
+      <div className="cs-banner purple">
+        <Icon name="inbox" />
+        <div className="text">
+          Agents ask here before they act. Countersigning creates a mandate (once, for this work item, or project-wide), and Countersign makes the change for the agent and records your signature on it.
+        </div>
+      </div>
+      {pending.length ? (
+        pending.map((r) => <RequestCard key={r.id} r={r} onDecided={onDecided} />)
+      ) : (
+        <Empty title="Inbox zero" art="check">
+          No agent is waiting for you in {projectKey}.
+        </Empty>
+      )}
+      {decided.length ? (
+        <>
+          <div className="cs-section-title cs-mt">Recently decided</div>
+          {decided.map((r) => (
+            <RequestCard key={r.id} r={r} />
+          ))}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+// ---------- review queue ----------
+
+function Review({ o, loading, refresh }) {
+  if (!o) return <Spinner />;
+  if (!o.reviewQueue.length) {
+    return (
+      <Empty title="Nothing slipped through" art="check">
+        Every agent change in the last 30 days was authorized by a person or has been reviewed.
+      </Empty>
+    );
+  }
+  return (
+    <div className="cs-stack">
+      <div className="cs-banner bad">
+        <Icon name="alert" />
+        <div className="text">
+          <b>These agent changes went through with nobody’s sign-off.</b> Countersign one after the fact if it was fine (your name is recorded), or revert it. Countersign never undoes anything on its own.
+        </div>
+      </div>
+      <Card className="flat">
+        <table className="cs-table">
+          <thead>
+            <tr>
+              <th>Agent</th>
+              <th>Change</th>
+              <th>Why it was flagged</th>
+              <th>When</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {o.reviewQueue.map((e) => {
+              const d = describeChange(e);
+              return (
+                <tr key={e.id}>
+                  <td>
+                    <div className="cs-row">
+                      <Avatar name={e.actor.name} kind={e.actor.kind} small />
+                      <span className="cs-strong">{e.actor.name}</span>
+                    </div>
+                    <div className="cs-faint">{KIND_LABEL[e.actor.kind] || 'Agent'}</div>
+                  </td>
+                  <td>
+                    <a
+                      href="#"
+                      onClick={(ev) => {
+                        ev.preventDefault();
+                        router.open(`/browse/${e.issueKey}`);
+                      }}
+                    >
+                      {e.issueKey}
+                    </a>{' '}
+                    {d.verb} <span className="cs-muted">{d.detail}</span>
+                    <div className="cs-faint cs-ellipsis" style={{ maxWidth: 280 }}>
+                      {e.issueSummary}
+                    </div>
+                  </td>
+                  <td>
+                    <VerdictLozenge verdict={e.verdict} />
+                    <div className="cs-faint">{e.reason}</div>
+                  </td>
+                  <td className="cs-faint" title={fullDate(e.ts)}>
+                    {timeAgo(e.ts)}
+                  </td>
+                  <td style={{ minWidth: 250 }}>
+                    <ReviewActions e={e} onChanged={refresh} />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </Card>
+    </div>
+  );
+}
+
+// ---------- mandates ----------
+
+function Mandates({ projectKey, boot, refresh, tick }) {
+  const toast = useToast();
+  const res = useResource(() => Promise.all([call('mandates.list', { projectKey }), call('agents.list', { projectKey })]), [projectKey, tick]);
+  const [showAll, setShowAll] = useState(false);
+  if (res.loading && !res.data) return <Spinner />;
+  if (res.error) return <ErrorBanner error={res.error} onRetry={res.reload} />;
+  const [mandates] = res.data;
+  const active = mandates.filter((m) => m.state === 'active');
+  const rest = mandates.filter((m) => m.state !== 'active');
+  const revoke = async (m) => {
+    try {
+      await call('mandates.revoke', { projectKey, id: m.id });
+      toast('Mandate revoked. The agent has to ask again.');
+      res.reload();
+      refresh();
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
+  return (
+    <div className="cs-stack">
+      <div className="cs-row between">
+        <p className="cs-muted" style={{ margin: 0, maxWidth: 720 }}>
+          A mandate is a person’s signature on what an agent may do without asking: which agent, which actions, where, and until when. Agents can never grant themselves one.
+        </p>
+        <Button
+          appearance="primary"
+          icon="shield"
+          onClick={() =>
+            openGrantModal({
+              projectKey,
+              onClose: () => {
+                res.reload();
+                refresh();
+              },
+            })
+          }
+        >
+          Grant a mandate
+        </Button>
+      </div>
+      <Card>
+        <h3>In force ({active.length})</h3>
+        {active.length ? active.map((m) => <MandateRow key={m.id} m={m} onRevoke={revoke} />) : <p className="cs-muted">No active mandates. Every agent change will need a countersign.</p>}
+      </Card>
+      {rest.length ? (
+        <Card>
+          <div className="cs-row between">
+            <h3>History ({rest.length})</h3>
+            <Button small appearance="subtle" onClick={() => setShowAll((s) => !s)}>
+              {showAll ? 'Hide' : 'Show'}
+            </Button>
+          </div>
+          {showAll ? rest.map((m) => <MandateRow key={m.id} m={m} />) : null}
+        </Card>
+      ) : null}
+    </div>
+  );
+}
+
+// ---------- ledger ----------
+
+function Ledger({ projectKey, tick, refresh }) {
+  const res = useResource(() => call('project.ledger', { projectKey, days: 30 }), [projectKey, tick]);
+  const [filter, setFilter] = useState('agents');
+  const [agent, setAgent] = useState('all');
+  const entries = useMemo(() => {
+    const list = res.data?.entries || [];
+    return list.filter((e) => {
+      if (e.verdict === 'system') return false;
+      if (filter === 'agents' && e.actor.type !== 'agent') return false;
+      if (filter === 'review' && !((e.verdict === 'unmandated' || e.verdict === 'out-of-scope') && !e.review)) return false;
+      if (agent !== 'all' && e.actor.id !== agent) return false;
+      return true;
+    });
+  }, [res.data, filter, agent]);
+  if (res.loading && !res.data) return <Spinner label="Reading change history" />;
+  if (res.error) return <ErrorBanner error={res.error} onRetry={res.reload} />;
+  const agents = res.data.summary.agents;
+  return (
+    <div className="cs-stack">
+      <div className="cs-row">
+        {[
+          ['agents', 'Agent changes'],
+          ['all', 'Everyone'],
+          ['review', 'Needs a decision'],
+        ].map(([v, label]) => (
+          <span key={v} className={`cs-check ${filter === v ? 'on' : ''}`} role="radio" aria-checked={filter === v} tabIndex={0} onClick={() => setFilter(v)} onKeyDown={(e) => e.key === 'Enter' && setFilter(v)}>
+            {label}
+          </span>
+        ))}
+        <select className="cs-select" style={{ width: 220 }} value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="Agent">
+          <option value="all">All agents</option>
+          {agents.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+        <span className="cs-spacer" />
+        <span className="cs-faint">
+          {entries.length} change{entries.length === 1 ? '' : 's'} · {res.data.issuesScanned} work items · 30 days
+        </span>
+      </div>
+      <Card>
+        {entries.length ? (
+          <Timeline entries={entries} showIssue onChanged={() => { res.reload(); refresh(); }} />
+        ) : (
+          <Empty title="No changes match" art="check">
+            Try another filter.
+          </Empty>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+// ---------- releases ----------
+
+function Releases({ projectKey }) {
+  const toast = useToast();
+  const versions = useResource(() => call('releases.list', { projectKey }), [projectKey]);
+  const [versionId, setVersionId] = useState('');
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [spaces, setSpaces] = useState(null);
+  const [spaceId, setSpaceId] = useState('');
+  const [publishing, setPublishing] = useState(false);
+  const [published, setPublished] = useState(null);
+  useEffect(() => {
+    if (versions.data?.length && !versionId) {
+      const next = versions.data.find((v) => !v.released) || versions.data[0];
+      setVersionId(next.id);
+    }
+  }, [versions.data, versionId]);
+  useEffect(() => {
+    if (!versionId) return;
+    setLoading(true);
+    setReport(null);
+    setPublished(null);
+    call('releases.report', { projectKey, versionId })
+      .then(setReport)
+      .catch((err) => toast(err.message, 'bad'))
+      .finally(() => setLoading(false));
+  }, [versionId, projectKey, toast]);
+  const loadSpaces = async () => {
+    try {
+      const s = await call('confluence.spaces');
+      setSpaces(s);
+      setSpaceId(s[0]?.id || '');
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
+  const publish = async () => {
+    setPublishing(true);
+    try {
+      const page = await call('releases.publish', { projectKey, versionId, spaceId });
+      setPublished(page);
+      toast('Published to Confluence');
+    } catch (err) {
+      toast(err.message, 'bad');
+    } finally {
+      setPublishing(false);
+    }
+  };
+  if (versions.loading) return <Spinner />;
+  if (versions.error) return <ErrorBanner error={versions.error} onRetry={versions.reload} />;
+  if (!versions.data.length) {
+    return (
+      <Empty title={`${projectKey} has no releases yet`} art="pen">
+        Add a release (fix version) in Jira, or run the demo from the Overview tab, then check it here before you ship.
+      </Empty>
+    );
+  }
+  return (
+    <div className="cs-stack">
+      <div className="cs-row">
+        <span className="cs-label">Release</span>
+        <select className="cs-select" style={{ width: 320 }} value={versionId} onChange={(e) => setVersionId(e.target.value)} aria-label="Release">
+          {versions.data.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.name}
+              {v.released ? ' (released)' : ''}
+            </option>
+          ))}
+        </select>
+      </div>
+      {loading || !report ? (
+        <Spinner label="Checking every change in this release" />
+      ) : (
+        <>
+          <div className={`cs-banner ${report.ready ? 'ok' : 'bad'}`}>
+            <Icon name={report.ready ? 'check' : 'alert'} size={22} />
+            <div className="text">
+              <b style={{ fontSize: 16 }}>{report.verdict}</b>
+              <div>
+                {report.totals.workItems} work items · {report.totals.changes} changes · {report.totals.agentChanges} by agents · {report.totals.authorized} authorized by people
+              </div>
+            </div>
+            <Lozenge tone={report.ready ? 'okbold' : 'badbold'}>{report.ready ? 'Ready to ship' : 'Hold'}</Lozenge>
+          </div>
+          <Card className="flat">
+            <table className="cs-table">
+              <thead>
+                <tr>
+                  <th>Work item</th>
+                  <th>Status</th>
+                  <th className="cs-num">Agent changes</th>
+                  <th>Countersigned by</th>
+                  <th>Provenance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.items.map((i) => (
+                  <tr key={i.key}>
+                    <td>
+                      <b>{i.key}</b> <span className="cs-muted">{i.summary}</span>
+                    </td>
+                    <td>
+                      <span className="cs-tag">{i.status}</span>
+                    </td>
+                    <td className="cs-num">{i.agentChanges}</td>
+                    <td>{i.signers.join(', ') || <span className="cs-faint">—</span>}</td>
+                    <td>
+                      {i.openFindings ? (
+                        <>
+                          <Lozenge tone="badbold" icon="alert">
+                            {i.openFindings} unauthorized
+                          </Lozenge>
+                          {i.findings.map((f) => (
+                            <div key={f.id} className="cs-faint">
+                              {f.agent} {f.change}
+                            </div>
+                          ))}
+                        </>
+                      ) : i.agentChanges && i.reviewed && !i.signers.length ? (
+                        <Lozenge tone="info" icon="eye">
+                          Reviewed by a person
+                        </Lozenge>
+                      ) : i.agentChanges ? (
+                        <Lozenge tone="ok" icon="check">
+                          All countersigned
+                        </Lozenge>
+                      ) : (
+                        <Lozenge>People only</Lozenge>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Card>
+          <Card>
+            <h3>Put it on the record</h3>
+            <p className="cs-sub">Publish this provenance report to Confluence, for release notes, audits or the change advisory board.</p>
+            <div className="cs-row cs-mt">
+              {spaces ? (
+                <>
+                  <select className="cs-select" style={{ width: 280 }} value={spaceId} onChange={(e) => setSpaceId(e.target.value)} aria-label="Confluence space">
+                    {spaces.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  <Button appearance="primary" icon="external" loading={publishing} disabled={!spaceId} onClick={publish}>
+                    Publish to Confluence
+                  </Button>
+                </>
+              ) : (
+                <Button icon="external" onClick={loadSpaces}>
+                  Choose a Confluence space
+                </Button>
+              )}
+              {published?.url ? (
+                <a href={published.url} target="_blank" rel="noreferrer">
+                  Open “{published.title}” <Icon name="external" size={12} />
+                </a>
+              ) : null}
+            </div>
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------- connect ----------
+
+function Connect({ boot, projectKey }) {
+  const endpoint = boot.mcpEndpoint || 'https://mcp.atlassian.com/forge/<app-id>';
+  const claude = `claude mcp add --transport http countersign ${endpoint}`;
+  const cursor = JSON.stringify({ mcpServers: { countersign: { url: endpoint } } }, null, 2);
+  return (
+    <div className="cs-stack">
+      <div className="cs-grid two">
+        <Card>
+          <div className="cs-row">
+            <Icon name="sparkle" size={20} color="var(--cs-ink-purple)" />
+            <h3 style={{ margin: 0 }}>Rovo</h3>
+            <Lozenge tone="ok">Ready</Lozenge>
+          </div>
+          <p className="cs-sub cs-mt-s">
+            Open Rovo chat and pick the <b>Countersign</b> agent. Ask “Who pressed go on {projectKey}-1?”, “Is our next release safe to ship?”, or tell it to change a work item; it can only act under a human mandate.
+          </p>
+          <p className="cs-sub">
+            Building your own agent in Rovo Studio? Add the Countersign tools under <b>Tools → Add tools → Connected apps</b>, and the <b>countersign-protocol</b> skill comes with them.
+          </p>
+        </Card>
+        <Card>
+          <div className="cs-row">
+            <Icon name="plug" size={20} color="var(--cs-ink-purple)" />
+            <h3 style={{ margin: 0 }}>Any MCP client</h3>
+            <Lozenge tone="purple">Claude, Cursor, Copilot…</Lozenge>
+          </div>
+          <p className="cs-sub cs-mt-s">Countersign is an MCP server. Coding agents check for a mandate, act through Countersign, or ask the accountable person, all from your IDE.</p>
+          <div className="cs-label cs-mt-s">Endpoint</div>
+          <div className="cs-row">
+            <code className="cs-code" style={{ flex: 1 }}>
+              {endpoint}
+            </code>
+            <CopyButton text={endpoint} />
+          </div>
+        </Card>
+      </div>
+      <Card>
+        <h3>Connect a coding agent in three steps</h3>
+        <ol className="cs-steps cs-mt">
+          <li>
+            <b>Turn on external tools</b> (site admin, once): Atlassian Administration → Apps → Sites → your site → Connected apps → Countersign → <b>Tools</b>, then switch on the Countersign tools.
+          </li>
+          <li>
+            <b>Add the server.</b> Claude Code:
+            <div className="cs-row cs-mt-s">
+              <code className="cs-code" style={{ flex: 1 }}>
+                {claude}
+              </code>
+              <CopyButton text={claude} />
+            </div>
+            <div className="cs-mt-s">Cursor and other clients (mcp.json):</div>
+            <div className="cs-row cs-mt-s">
+              <code className="cs-code" style={{ flex: 1 }}>
+                {cursor}
+              </code>
+              <CopyButton text={cursor} />
+            </div>
+          </li>
+          <li>
+            <b>Sign in.</b> Your client opens an Atlassian consent screen; pick this site. From then on the agent acts as itself, operated by you, and every change it makes shows who countersigned it.
+          </li>
+        </ol>
+      </Card>
+      <Card>
+        <h3>The protocol your agents follow</h3>
+        <p className="cs-sub">Ships as the open countersign-protocol skill (SKILL.md), so third-party agents behave the same way Rovo does.</p>
+        <ol className="cs-steps cs-mt">
+          <li>
+            <span className="cs-kbd">cs-check</span>: is there a human mandate for this change?
+          </li>
+          <li>
+            <span className="cs-kbd">cs-perform</span>: if yes, Countersign makes the change and records who authorized it. If no, it routes a request to the accountable person (goal owner from Teamwork Graph, assignee or project lead).
+          </li>
+          <li>Never work around a pending countersign. Wait for a person.</li>
+        </ol>
+      </Card>
+    </div>
+  );
+}
+
+// ---------- settings ----------
+
+function Settings({ boot }) {
+  const toast = useToast();
+  const [settings, setSettings] = useState(boot.settings);
+  const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const save = async (patch) => {
+    setBusy(true);
+    try {
+      const next = await call('settings.save', { ...settings, ...patch });
+      setSettings(next);
+      toast('Settings saved');
+    } catch (err) {
+      toast(err.message, 'bad');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const search = async () => {
+    try {
+      setResults(await call('users.search', { query }));
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+  };
+  return (
+    <div className="cs-stack" style={{ maxWidth: 820 }}>
+      {!boot.isAdmin ? (
+        <div className="cs-banner info">
+          <Icon name="sliders" />
+          <div className="text">Only Jira admins can change these settings.</div>
+        </div>
+      ) : null}
+      <Card>
+        <h3>When an agent changes something without a mandate</h3>
+        <div className="cs-checks cs-mt">
+          {[
+            ['flag', 'Flag it', 'Comment on the work item and notify the accountable person'],
+            ['observe', 'Observe only', 'Record it in the ledger, stay quiet'],
+          ].map(([v, label, help]) => (
+            <span key={v} className={`cs-check ${settings.mode === v ? 'on' : ''}`} style={{ flexDirection: 'column', alignItems: 'flex-start' }} role="radio" aria-checked={settings.mode === v} tabIndex={0} onClick={() => boot.isAdmin && save({ mode: v })}>
+              <b>{label}</b>
+              <span className="cs-faint">{help}</span>
+            </span>
+          ))}
+        </div>
+      </Card>
+      <Card>
+        <h3>Countersign rules</h3>
+        <div className="cs-stack cs-mt">
+          <label className="cs-row">
+            <input type="checkbox" checked={settings.requireSeparateApprover} disabled={!boot.isAdmin || busy} onChange={(e) => save({ requireSeparateApprover: e.target.checked })} />
+            <span>
+              <b>Four-eyes rule:</b> the person operating an agent cannot countersign that agent’s own requests
+            </span>
+          </label>
+          <label className="cs-row">
+            <input type="checkbox" checked={settings.commentOnRequests} disabled={!boot.isAdmin || busy} onChange={(e) => save({ commentOnRequests: e.target.checked })} />
+            <span>Comment on the work item when an agent asks for a countersign</span>
+          </label>
+          <label className="cs-row">
+            <span>Default mandate length</span>
+            <select className="cs-select" style={{ width: 140 }} value={settings.defaultDays} disabled={!boot.isAdmin || busy} onChange={(e) => save({ defaultDays: Number(e.target.value) })}>
+              {[1, 3, 7, 14, 30].map((d) => (
+                <option key={d} value={d}>
+                  {d} day{d === 1 ? '' : 's'}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </Card>
+      <Card>
+        <h3>Bots that look like people</h3>
+        <p className="cs-sub">Countersign recognizes automation rules and apps on its own. Add service accounts (for example a CI user) so their changes are treated as agent changes too.</p>
+        <div className="cs-mt">
+          {settings.agentAccounts.length ? (
+            settings.agentAccounts.map((a) => (
+              <div key={a.accountId} className="cs-row" style={{ padding: '6px 0' }}>
+                <Avatar name={a.displayName} kind="service" small />
+                <span>{a.displayName}</span>
+                <span className="cs-spacer" />
+                {boot.isAdmin ? (
+                  <Button small appearance="subtle" icon="x" onClick={() => save({ agentAccounts: settings.agentAccounts.filter((x) => x.accountId !== a.accountId) })}>
+                    Remove
+                  </Button>
+                ) : null}
+              </div>
+            ))
+          ) : (
+            <p className="cs-muted">None yet.</p>
+          )}
+        </div>
+        {boot.isAdmin ? (
+          <div className="cs-row cs-mt">
+            <input className="cs-input" style={{ width: 280 }} placeholder="Search for a user" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} />
+            <Button onClick={search} icon="eye">
+              Search
+            </Button>
+          </div>
+        ) : null}
+        {results.map((u) => (
+          <div key={u.accountId} className="cs-row" style={{ padding: '6px 0' }}>
+            <Avatar name={u.displayName} src={u.avatar} small />
+            <span>{u.displayName}</span>
+            <span className="cs-tag">{u.accountType}</span>
+            <span className="cs-spacer" />
+            <Button
+              small
+              icon="bot"
+              onClick={() => {
+                save({ agentAccounts: [...settings.agentAccounts.filter((x) => x.accountId !== u.accountId), { accountId: u.accountId, displayName: u.displayName }] });
+                setResults([]);
+              }}
+            >
+              Treat as a bot
+            </Button>
+          </div>
+        ))}
+      </Card>
+    </div>
+  );
+}

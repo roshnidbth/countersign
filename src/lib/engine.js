@@ -1,0 +1,439 @@
+// The Countersign verdict engine.
+// Pure functions: given Jira change history, mandates and gateway records, decide for every
+// change who pressed go. No Forge imports here so it can be unit tested with plain Node.
+import { same, slug, DAY } from './util.js';
+
+export const VERDICT = {
+  HUMAN: 'human',
+  COUNTERSIGNED: 'countersigned', // executed by Countersign's gateway under a mandate
+  MANDATED: 'mandated', // an agent acted directly, and a human mandate covered it
+  OUT_OF_SCOPE: 'out-of-scope', // the agent had a mandate, but not for this
+  UNMANDATED: 'unmandated', // no human authorized this agent change
+  SYSTEM: 'system',
+};
+
+export const NEEDS_REVIEW = new Set([VERDICT.UNMANDATED, VERDICT.OUT_OF_SCOPE]);
+
+// ---------- identities ----------
+
+export function delegateAgentId(accountId, agentName) {
+  return `delegate:${accountId || 'unknown'}:${slug(agentName || 'agent')}`;
+}
+
+export function agentKindLabel(kind) {
+  switch (kind) {
+    case 'automation':
+      return 'Automation rule';
+    case 'app':
+      return 'App';
+    case 'service':
+      return 'Service account';
+    case 'delegate':
+      return 'AI agent';
+    default:
+      return 'Agent';
+  }
+}
+
+// Classifies a Jira author object ({ accountId, accountType, displayName }).
+export function classifyActor(author, { appAccountId, agentAccounts = [] } = {}) {
+  if (!author || !author.accountId) {
+    return { id: 'jira-system', name: 'Jira', type: 'system', kind: 'system' };
+  }
+  const base = {
+    id: author.accountId,
+    name: author.displayName || 'Unknown',
+    avatar: author.avatarUrls?.['24x24'] || null,
+  };
+  if (appAccountId && author.accountId === appAccountId) {
+    return { ...base, name: 'Countersign', type: 'countersign', kind: 'countersign' };
+  }
+  if (agentAccounts.some((a) => a.accountId === author.accountId)) {
+    return { ...base, type: 'agent', kind: 'service' };
+  }
+  if (author.accountType === 'app') {
+    const kind = /automation/i.test(author.displayName || '') ? 'automation' : 'app';
+    return { ...base, type: 'agent', kind };
+  }
+  return { ...base, type: 'human', kind: author.accountType === 'customer' ? 'customer' : 'human' };
+}
+
+// ---------- capabilities ----------
+
+export const CAPABILITIES = ['transition', 'edit', 'assign', 'comment', 'create'];
+
+export function capabilityOf(fieldName, fieldId) {
+  const f = String(fieldId || fieldName || '').toLowerCase();
+  const n = String(fieldName || '').toLowerCase();
+  if (f === 'status' || n === 'status') return 'transition';
+  if (f === 'assignee' || n === 'assignee') return 'assign';
+  if (n === 'comment') return 'comment';
+  if (n === 'work item' || n === 'issue created') return 'create';
+  return 'edit';
+}
+
+export function describeChange(entry) {
+  const field = entry.field || 'field';
+  switch (entry.capability) {
+    case 'transition':
+      return `moved it from ${entry.from || '—'} to ${entry.to || '—'}`;
+    case 'assign':
+      return entry.to ? `assigned it to ${entry.to}` : 'unassigned it';
+    case 'comment':
+      return 'commented';
+    case 'create':
+      return 'created the work item';
+    default:
+      if (!entry.from && entry.to) return `set ${field} to ${entry.to}`;
+      if (entry.from && !entry.to) return `cleared ${field} (was ${entry.from})`;
+      return `changed ${field} from ${entry.from || '—'} to ${entry.to || '—'}`;
+  }
+}
+
+// ---------- mandates ----------
+
+export function mandateState(m, at = Date.now()) {
+  if (m.revokedAt && m.revokedAt <= at) return 'revoked';
+  if (m.expiresAt && m.expiresAt < at) return 'expired';
+  if (m.maxUses && (m.uses || 0) >= m.maxUses) return 'used';
+  if (m.createdAt && m.createdAt > at) return 'pending';
+  return 'active';
+}
+
+function fieldMatches(list, change) {
+  if (!list || list.length === 0) return true;
+  return list.some((f) => same(f, change.field) || (change.fieldId && same(f, change.fieldId)));
+}
+
+function statusMatches(list, change) {
+  if (!list || list.length === 0) return true;
+  return list.some((s) => same(s, change.to));
+}
+
+// Does mandate `m` cover `change` at time `change.ts`? Returns { ok, reason }.
+// `strictUses` is used for live gateway checks; historic ledger checks ignore use counts.
+export function covers(m, change, { strictUses = false } = {}) {
+  if (m.projectKey && change.projectKey && !same(m.projectKey, change.projectKey)) {
+    return { ok: false, reason: `mandate is for project ${m.projectKey}` };
+  }
+  if (m.issueKey && change.issueKey && !same(m.issueKey, change.issueKey)) {
+    return { ok: false, reason: `mandate only covers ${m.issueKey}` };
+  }
+  const ts = change.ts ?? Date.now();
+  if (m.createdAt && ts < m.createdAt - 1000) return { ok: false, reason: 'change happened before the mandate was granted' };
+  if (m.revokedAt && ts >= m.revokedAt) return { ok: false, reason: 'mandate had been revoked' };
+  if (m.expiresAt && ts > m.expiresAt) return { ok: false, reason: 'mandate had expired' };
+  if (strictUses && m.maxUses && (m.uses || 0) >= m.maxUses) return { ok: false, reason: 'mandate was already used' };
+  const caps = m.capabilities || [];
+  if (!caps.includes(change.capability)) {
+    return { ok: false, reason: `mandate does not allow "${change.capability}"` };
+  }
+  if (change.capability === 'edit' && !fieldMatches(m.fields, change)) {
+    return { ok: false, reason: `mandate does not allow editing ${change.field}` };
+  }
+  if (change.capability === 'transition' && !statusMatches(m.statuses, change)) {
+    return { ok: false, reason: `mandate does not allow moving to ${change.to}` };
+  }
+  return { ok: true, reason: 'covered' };
+}
+
+// Evaluates an agent change against all mandates. Returns { verdict, mandate, reason }.
+export function evaluateAgentChange(agentId, change, mandates, opts = {}) {
+  const mine = mandates.filter((m) => m.agentId === agentId);
+  if (mine.length === 0) {
+    return { verdict: VERDICT.UNMANDATED, mandate: null, reason: 'No human has granted this agent a mandate here' };
+  }
+  let best = null;
+  for (const m of mine) {
+    const res = covers(m, change, opts);
+    if (res.ok) return { verdict: VERDICT.MANDATED, mandate: m, reason: 'Covered by a mandate' };
+    // Prefer explaining the mandate that came closest (same issue/project scope).
+    if (!best || (m.issueKey && same(m.issueKey, change.issueKey))) best = { m, reason: res.reason };
+  }
+  return {
+    verdict: VERDICT.OUT_OF_SCOPE,
+    mandate: best?.m || null,
+    reason: best ? `Has a mandate, but ${best.reason}` : 'Outside every mandate',
+  };
+}
+
+// ---------- gateway matching ----------
+
+const MATCH_WINDOW = 5 * 60 * 1000;
+
+// Finds the gateway record that explains a change made by the Countersign app account.
+export function matchGateway(entry, records, used = new Set()) {
+  let best = null;
+  let bestDelta = Infinity;
+  for (const g of records) {
+    if (used.has(g.id)) continue;
+    if (!same(g.issueKey, entry.issueKey)) continue;
+    const fields = g.fields || [];
+    const fieldOk = fields.some((f) => same(f, entry.field) || (entry.fieldId && same(f, entry.fieldId)));
+    if (!fieldOk) continue;
+    const delta = Math.abs((g.ts || 0) - entry.ts);
+    if (delta > MATCH_WINDOW) continue;
+    if (delta < bestDelta) {
+      best = g;
+      bestDelta = delta;
+    }
+  }
+  if (best) used.add(best.id);
+  return best;
+}
+
+// ---------- ledger ----------
+
+// Jira returns times as ISO strings from most endpoints, but as epoch milliseconds from the bulk changelog API.
+export function toTs(value) {
+  if (typeof value === 'number') return value;
+  if (/^\d{10,}$/.test(String(value || ''))) return Number(value);
+  const t = Date.parse(value);
+  return Number.isFinite(t) ? t : 0;
+}
+
+// Turns Jira change histories for one issue into flat ledger entries.
+export function entriesFromHistories(issue, histories, ctx) {
+  const entries = [];
+  const projectKey = issue.projectKey;
+  for (const h of histories || []) {
+    const actor = classifyActor(h.author, ctx);
+    const ts = toTs(h.created);
+    (h.items || []).forEach((it, idx) => {
+      const field = it.field;
+      if (!field) return;
+      // Countersign's own housekeeping label is not a change anyone needs to review.
+      if (actor.type === 'countersign' && same(field, 'labels') && String(it.toString || '').includes('countersign-')) {
+        const added = String(it.toString || '').split(' ').filter((l) => !String(it.fromString || '').split(' ').includes(l));
+        if (added.every((l) => l.startsWith('countersign-'))) return;
+      }
+      entries.push({
+        id: `${h.id}-${idx}`,
+        historyId: String(h.id),
+        ts,
+        issueKey: issue.key,
+        issueId: issue.id,
+        issueSummary: issue.summary,
+        projectKey,
+        actor,
+        field,
+        fieldId: it.fieldId || null,
+        from: it.fromString ?? it.from ?? null,
+        to: it.toString ?? it.to ?? null,
+        fromRaw: it.from ?? null,
+        toRaw: it.to ?? null,
+        capability: capabilityOf(field, it.fieldId),
+      });
+    });
+  }
+  return entries;
+}
+
+export function creationEntry(issue, ctx) {
+  if (!issue.created) return null;
+  const actor = classifyActor(issue.creator || issue.reporter, ctx);
+  return {
+    id: `${issue.id}-created`,
+    historyId: 'created',
+    ts: toTs(issue.created),
+    issueKey: issue.key,
+    issueId: issue.id,
+    issueSummary: issue.summary,
+    projectKey: issue.projectKey,
+    actor,
+    field: 'Work item',
+    fieldId: null,
+    from: null,
+    to: issue.summary,
+    capability: 'create',
+  };
+}
+
+export function commentEntries(issue, comments, ctx) {
+  const out = [];
+  for (const c of comments || []) {
+    const actor = classifyActor(c.author, ctx);
+    if (actor.type === 'countersign') continue; // our own notices; gateway comments come from records
+    if (actor.type !== 'agent') continue; // human comments are not interesting for provenance
+    out.push({
+      id: `c${c.id}`,
+      historyId: `comment-${c.id}`,
+      ts: toTs(c.created),
+      issueKey: issue.key,
+      issueId: issue.id,
+      issueSummary: issue.summary,
+      projectKey: issue.projectKey,
+      actor,
+      field: 'Comment',
+      fieldId: 'comment',
+      from: null,
+      to: null,
+      capability: 'comment',
+    });
+  }
+  return out;
+}
+
+// Assigns a verdict to every entry. Mutates and returns entries, newest first.
+export function judge(entries, { mandates = [], gateway = [], reviews = [] } = {}) {
+  const used = new Set();
+  const reviewById = new Map(reviews.map((r) => [r.changeId, r]));
+  const sorted = [...entries].sort((a, b) => a.ts - b.ts);
+  for (const e of sorted) {
+    e.review = reviewById.get(e.id) || null;
+    if (e.actor.type === 'system') {
+      e.verdict = VERDICT.SYSTEM;
+      e.reason = 'Made by Jira itself';
+      continue;
+    }
+    if (e.actor.type === 'human') {
+      e.verdict = VERDICT.HUMAN;
+      e.reason = `${e.actor.name} made this change themselves`;
+      continue;
+    }
+    if (e.actor.type === 'countersign') {
+      const g = matchGateway(e, gateway, used);
+      if (g && g.kind === 'revert') {
+        e.verdict = VERDICT.HUMAN;
+        e.actor = { id: g.byAccountId, name: g.byName || 'A teammate', type: 'human', kind: 'human', via: 'Countersign revert' };
+        e.reason = `${g.byName || 'A teammate'} reverted an agent change through Countersign`;
+        e.gateway = g;
+        continue;
+      }
+      if (g && g.kind === 'perform') {
+        e.actor = {
+          id: g.agentId,
+          name: g.agentName,
+          type: 'agent',
+          kind: g.agentKind || 'delegate',
+          via: g.channel,
+          delegateName: g.delegateName || null,
+        };
+        e.gateway = g;
+        e.verdict = VERDICT.COUNTERSIGNED;
+        e.mandate = mandates.find((m) => m.id === g.mandateId) || g.mandateSnapshot || null;
+        e.reason = g.approvedByName
+          ? `${g.approvedByName} countersigned this request`
+          : `Executed under a mandate from ${e.mandate?.grantedByName || 'a teammate'}`;
+        continue;
+      }
+      if (g && g.kind === 'bypass') {
+        e.actor = { id: g.agentId, name: g.agentName, type: 'agent', kind: g.agentKind || 'delegate', via: 'direct API call' };
+        e.gateway = g;
+        const res = evaluateAgentChange(g.agentId, e, mandates);
+        e.verdict = res.verdict === VERDICT.MANDATED ? VERDICT.MANDATED : res.verdict;
+        e.mandate = res.mandate;
+        e.reason = res.verdict === VERDICT.MANDATED ? res.reason : `Bypassed Countersign. ${res.reason}`;
+        continue;
+      }
+      // Countersign changed something without a record: housekeeping, never an agent action.
+      e.verdict = VERDICT.SYSTEM;
+      e.reason = 'Countersign housekeeping';
+      continue;
+    }
+    // Agent, automation or app acting directly in Jira.
+    const res = evaluateAgentChange(e.actor.id, e, mandates);
+    e.verdict = res.verdict;
+    e.mandate = res.mandate;
+    e.reason = res.reason;
+  }
+  return sorted.reverse();
+}
+
+export function needsReview(e) {
+  return NEEDS_REVIEW.has(e.verdict) && !e.review;
+}
+
+// Aggregates verdicts for dashboards.
+export function summarize(entries, { days = 14, now = Date.now() } = {}) {
+  const counts = { human: 0, countersigned: 0, mandated: 0, 'out-of-scope': 0, unmandated: 0, system: 0 };
+  const agents = new Map();
+  let needs = 0;
+  let reviewed = 0;
+  for (const e of entries) {
+    counts[e.verdict] = (counts[e.verdict] || 0) + 1;
+    if (needsReview(e)) needs++;
+    if (e.review) reviewed++;
+    if (e.actor.type === 'agent') {
+      const key = e.actor.id;
+      const a = agents.get(key) || {
+        id: key,
+        name: e.actor.name,
+        kind: e.actor.kind,
+        via: e.actor.via || null,
+        delegateName: e.actor.delegateName || null,
+        total: 0,
+        authorized: 0,
+        unauthorized: 0,
+        lastSeen: 0,
+        issues: new Set(),
+      };
+      a.total++;
+      if (e.verdict === VERDICT.COUNTERSIGNED || e.verdict === VERDICT.MANDATED) a.authorized++;
+      else a.unauthorized++;
+      a.lastSeen = Math.max(a.lastSeen, e.ts);
+      a.issues.add(e.issueKey);
+      agents.set(key, a);
+    }
+  }
+  const agentChanges = counts.countersigned + counts.mandated + counts['out-of-scope'] + counts.unmandated;
+  const authorized = counts.countersigned + counts.mandated;
+  const coverage = agentChanges ? Math.round((authorized / agentChanges) * 100) : 100;
+
+  // Daily series for the last `days` days.
+  const start = new Date(now - (days - 1) * DAY);
+  start.setUTCHours(0, 0, 0, 0);
+  const series = [];
+  for (let i = 0; i < days; i++) {
+    const dayStart = start.getTime() + i * DAY;
+    series.push({ day: new Date(dayStart).toISOString().slice(0, 10), human: 0, authorized: 0, unauthorized: 0 });
+  }
+  for (const e of entries) {
+    const idx = Math.floor((e.ts - start.getTime()) / DAY);
+    if (idx < 0 || idx >= days) continue;
+    if (e.verdict === VERDICT.HUMAN) series[idx].human++;
+    else if (e.verdict === VERDICT.COUNTERSIGNED || e.verdict === VERDICT.MANDATED) series[idx].authorized++;
+    else if (e.verdict === VERDICT.UNMANDATED || e.verdict === VERDICT.OUT_OF_SCOPE) series[idx].unauthorized++;
+  }
+
+  return {
+    counts,
+    total: entries.length,
+    agentChanges,
+    authorized,
+    coverage,
+    needsReview: needs,
+    reviewed,
+    agents: [...agents.values()]
+      .map((a) => ({ ...a, issues: a.issues.size, trust: a.total ? Math.round((a.authorized / a.total) * 100) : 100 }))
+      .sort((x, y) => y.total - x.total),
+    series,
+  };
+}
+
+// A plain-language chain of custody for one work item (used by Rovo and MCP replies).
+export function narrate(issueKey, entries) {
+  const agentEntries = entries.filter((e) => e.actor.type === 'agent');
+  if (!entries.length) return `${issueKey} has no recorded changes yet.`;
+  const lines = [];
+  const humans = new Set(entries.filter((e) => e.verdict === VERDICT.HUMAN).map((e) => e.actor.name));
+  lines.push(
+    `${issueKey}: ${entries.length} change(s). ${agentEntries.length} by agents, ${entries.length - agentEntries.length} by people (${[...humans].join(', ') || 'none'}).`,
+  );
+  for (const e of agentEntries.slice(0, 12)) {
+    const when = new Date(e.ts).toISOString().replace('T', ' ').slice(0, 16);
+    let who;
+    if (e.verdict === VERDICT.COUNTERSIGNED) {
+      who = e.gateway?.approvedByName
+        ? `countersigned by ${e.gateway.approvedByName}`
+        : `under ${e.mandate?.grantedByName || 'a teammate'}'s mandate`;
+    } else if (e.verdict === VERDICT.MANDATED) {
+      who = `under ${e.mandate?.grantedByName || 'a teammate'}'s mandate`;
+    } else {
+      who = `NO human authorization (${e.reason})`;
+    }
+    const review = e.review ? `; later ${e.review.decision} by ${e.review.byName}` : '';
+    lines.push(`- ${when} UTC: ${e.actor.name} ${describeChange(e)}: ${who}${review}.`);
+  }
+  return lines.join('\n');
+}

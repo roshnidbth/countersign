@@ -1,0 +1,16 @@
+{
+  "name": "countersign",
+  "version": "1.0.0",
+  "description": "Countersign: every AI agent change in Jira, traced to the human who pressed go.",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "build:ui": "npm --prefix static/app run build",
+    "test": "node --test test/engine.test.mjs"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.1",
+    "@forge/kvs": "^2.1.5",
+    "@forge/resolver": "^2.0.2"
+  }
+}

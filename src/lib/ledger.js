@@ -1,0 +1,127 @@
+// Builds ledgers (who pressed go on every change) for one work item or a whole project.
+import { getIssue, getChangelog, getComments, searchIssues, bulkChangelogs } from './jira.js';
+import { keys, listValues } from './store.js';
+import { getSettings, getAppAccount } from './settings.js';
+import { listMandates } from './mandates.js';
+import {
+  entriesFromHistories,
+  creationEntry,
+  commentEntries,
+  judge,
+  summarize,
+  needsReview,
+} from './engine.js';
+import { DAY } from './util.js';
+
+export function normalizeIssue(raw) {
+  const f = raw.fields || {};
+  return {
+    id: String(raw.id),
+    key: raw.key,
+    summary: f.summary || '',
+    status: f.status?.name || null,
+    statusCategory: f.status?.statusCategory?.key || null,
+    projectKey: f.project?.key || String(raw.key).split('-')[0],
+    projectName: f.project?.name || null,
+    issueType: f.issuetype?.name || null,
+    issueTypeIcon: f.issuetype?.iconUrl || null,
+    priority: f.priority?.name || null,
+    assignee: f.assignee
+      ? { accountId: f.assignee.accountId, displayName: f.assignee.displayName, accountType: f.assignee.accountType }
+      : null,
+    reporter: f.reporter || null,
+    creator: f.creator || null,
+    created: f.created,
+    updated: f.updated,
+    labels: f.labels || [],
+    fixVersions: (f.fixVersions || []).map((v) => ({ id: v.id, name: v.name })),
+  };
+}
+
+async function context() {
+  const [settings, app] = await Promise.all([getSettings(), getAppAccount()]);
+  return { settings, appAccountId: app.accountId, agentAccounts: settings.agentAccounts };
+}
+
+export async function loadRecords(projectKey, issueKey) {
+  const [mandates, gateway, reviews] = await Promise.all([
+    listMandates(projectKey),
+    listValues(keys.gatewayPrefix(projectKey, issueKey), 2000),
+    listValues(keys.reviewPrefix(projectKey, issueKey), 2000),
+  ]);
+  return { mandates, gateway, reviews };
+}
+
+export async function issueLedger(issueKey, { who = 'user', includeComments = true } = {}) {
+  const raw = await getIssue(issueKey, who);
+  const issue = normalizeIssue(raw);
+  const ctx = await context();
+  const [histories, comments, records] = await Promise.all([
+    getChangelog(issue.key, who),
+    includeComments ? getComments(issue.key, who).catch(() => []) : [],
+    loadRecords(issue.projectKey, issue.key),
+  ]);
+  const entries = [
+    creationEntry(issue, ctx),
+    ...entriesFromHistories(issue, histories, ctx),
+    ...commentEntries(issue, comments, ctx),
+    ...gatewayComments(issue, records.gateway),
+  ].filter(Boolean);
+  const judged = judge(entries, records);
+  return {
+    issue,
+    entries: judged,
+    summary: summarize(judged),
+    mandates: records.mandates.filter((m) => !m.issueKey || m.issueKey === issue.key),
+  };
+}
+
+// Comments posted through the gateway are recorded by Countersign directly.
+function gatewayComments(issue, gateway) {
+  return gateway
+    .filter((g) => g.kind === 'perform' && g.action === 'comment')
+    .map((g) => ({
+      id: `gc-${g.id}`,
+      historyId: `gateway-${g.id}`,
+      ts: g.ts,
+      issueKey: issue.key,
+      issueId: issue.id,
+      issueSummary: issue.summary,
+      projectKey: issue.projectKey,
+      actor: { id: 'countersign', name: 'Countersign', type: 'countersign', kind: 'countersign' },
+      field: 'Comment',
+      fieldId: 'comment',
+      from: null,
+      to: g.value ? String(g.value).slice(0, 140) : null,
+      capability: 'comment',
+    }));
+}
+
+// Ledger for every work item updated in the last `days` days (default 30).
+export async function projectLedger(projectKey, { days = 30, max = 100, jql, who = 'user' } = {}) {
+  const query = jql || `project = "${projectKey}" AND updated >= -${days}d ORDER BY updated DESC`;
+  const rawIssues = await searchIssues(query, { who, max });
+  const issues = rawIssues.map(normalizeIssue);
+  const ctx = await context();
+  const [logs, records] = await Promise.all([
+    bulkChangelogs(issues.map((i) => i.id), who),
+    loadRecords(projectKey),
+  ]);
+  const since = jql ? 0 : Date.now() - days * DAY;
+  const entries = [];
+  for (const issue of issues) {
+    const histories = logs.get(String(issue.id)) || [];
+    const created = creationEntry(issue, ctx);
+    if (created && created.ts >= since) entries.push(created);
+    for (const e of entriesFromHistories(issue, histories, ctx)) if (e.ts >= since) entries.push(e);
+    for (const e of gatewayComments(issue, records.gateway.filter((g) => g.issueKey === issue.key))) {
+      if (e.ts >= since) entries.push(e);
+    }
+  }
+  const judged = judge(entries, records);
+  return { issues, entries: judged, summary: summarize(judged), records };
+}
+
+export function reviewQueue(entries) {
+  return entries.filter(needsReview);
+}

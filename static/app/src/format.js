@@ -1,0 +1,125 @@
+export const VERDICTS = {
+  human: { label: 'Human', tone: '', short: 'Person', icon: 'person' },
+  countersigned: { label: 'Countersigned', tone: 'okbold', short: 'Countersigned', icon: 'pen' },
+  mandated: { label: 'Mandated', tone: 'ok', short: 'Mandated', icon: 'shield' },
+  'out-of-scope': { label: 'Out of scope', tone: 'warn', short: 'Out of scope', icon: 'alert' },
+  unmandated: { label: 'No mandate', tone: 'badbold', short: 'No mandate', icon: 'alert' },
+  system: { label: 'System', tone: '', short: 'System', icon: 'gear' },
+};
+
+export const KIND_LABEL = {
+  automation: 'Automation rule',
+  app: 'App',
+  service: 'Service account',
+  delegate: 'AI agent',
+  agent: 'Agent',
+  countersign: 'Countersign',
+  human: 'Person',
+  customer: 'Customer',
+  system: 'Jira',
+};
+
+export const CHANNEL_LABEL = {
+  mcp: 'via MCP',
+  rovo: 'via Rovo',
+  demo: 'demo',
+  direct: 'direct API call',
+  jira: 'in Jira',
+  agent: 'via Countersign',
+};
+
+export function timeAgo(ts) {
+  if (!ts) return '';
+  const s = Math.round((Date.now() - ts) / 1000);
+  if (s < 0) return 'just now';
+  if (s < 45) return 'just now';
+  if (s < 90) return '1 min ago';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} hr${h === 1 ? '' : 's'} ago`;
+  const d = Math.round(h / 24);
+  if (d < 14) return `${d} day${d === 1 ? '' : 's'} ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+export function timeLeft(ts) {
+  if (!ts) return 'no expiry';
+  const ms = ts - Date.now();
+  if (ms <= 0) return 'expired';
+  const h = ms / 3600000;
+  if (h < 1) return `${Math.max(1, Math.round(ms / 60000))} min left`;
+  if (h < 48) return `${Math.round(h)} hrs left`;
+  return `${Math.round(h / 24)} days left`;
+}
+
+export function dayLabel(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 86400000);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+export function clock(ts) {
+  return new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+
+export function fullDate(ts) {
+  return new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+export function describeChange(e) {
+  const field = (e.field || 'field').replace(/^./, (c) => c.toLowerCase());
+  switch (e.capability) {
+    case 'transition':
+      return { verb: 'moved it', detail: `${e.from || '—'} → ${e.to || '—'}` };
+    case 'assign':
+      return { verb: e.to ? 'assigned it' : 'unassigned it', detail: e.to ? `to ${e.to}` : e.from ? `was ${e.from}` : '' };
+    case 'comment':
+      return { verb: 'commented', detail: e.to ? `“${e.to}”` : '' };
+    case 'create':
+      return { verb: 'created the work item', detail: '' };
+    default:
+      if (!e.from && e.to) return { verb: `set ${field}`, detail: `to ${e.to}` };
+      if (e.from && !e.to) return { verb: `cleared ${field}`, detail: `was ${e.from}` };
+      return { verb: `changed ${field}`, detail: `${e.from || '—'} → ${e.to || '—'}` };
+  }
+}
+
+export function describeRequest(r) {
+  switch (r.action) {
+    case 'transition':
+      return `move ${r.issueKey} to ${r.to || r.value}`;
+    case 'assign':
+      return r.value ? `assign ${r.issueKey} to ${r.value}` : `unassign ${r.issueKey}`;
+    case 'comment':
+      return `comment on ${r.issueKey}`;
+    case 'edit':
+      return `set ${r.field} on ${r.issueKey} to “${r.value}”`;
+    default:
+      return `change ${r.issueKey}`;
+  }
+}
+
+const PALETTE = ['#6E5DC6', '#1D7AFC', '#22A06B', '#E2B203', '#E56910', '#C9372C', '#2898BD', '#AE4787', '#5B7F24', '#8270DB'];
+
+export function colorFor(text) {
+  let h = 0;
+  for (const c of String(text || '?')) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
+
+export function initials(name) {
+  const parts = String(name || '?')
+    .replace(/\(.*?\)/g, '')
+    .trim()
+    .split(/[\s\-_.]+/)
+    .filter(Boolean);
+  return ((parts[0]?.[0] || '?') + (parts[1]?.[0] || '')).toUpperCase();
+}
+
+export function pct(n, d) {
+  return d ? Math.round((n / d) * 100) : 100;
+}

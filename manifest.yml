@@ -1,0 +1,311 @@
+modules:
+  jira:issueContext:
+    - key: countersign-issue-context
+      resource: app
+      resolver:
+        function: resolver
+      title: Countersign
+      label: Who pressed go?
+  jira:issuePanel:
+    - key: countersign-issue-panel
+      resource: app
+      resolver:
+        function: resolver
+      title: Countersign chain of custody
+      icon: resource:icons;countersign.svg
+  jira:projectPage:
+    - key: countersign-project-page
+      resource: app
+      resolver:
+        function: resolver
+      title: Countersign
+      icon: resource:icons;countersign.svg
+      layout: blank
+  jira:globalPage:
+    - key: countersign-global-page
+      resource: app
+      resolver:
+        function: resolver
+      title: Countersign
+      icon: resource:icons;countersign.svg
+      layout: blank
+  jira:adminPage:
+    - key: countersign-admin-page
+      resource: app
+      resolver:
+        function: resolver
+      title: Countersign
+      icon: resource:icons;countersign.svg
+      layout: blank
+      useAsGetStarted: true
+  trigger:
+    - key: countersign-watch
+      function: watch
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+  rovo:agent:
+    - key: countersign-agent
+      name: Countersign
+      description: Answers "who pressed go?" for any Jira change and keeps AI agents acting only under human mandates.
+      icon: resource:icons;countersign.svg
+      prompt: resource:prompts;agent.md
+      followUpPrompt: Suggest up to three short follow-up questions about agent accountability, mandates, pending countersigns or release readiness.
+      conversationStarters:
+        - Who pressed go on this work item?
+        - Which agent changes had no human authorization this week?
+        - Is our next release safe to ship?
+        - What is waiting for a countersign?
+      actions:
+        - cs-check
+        - cs-perform
+        - cs-request
+        - cs-provenance
+        - cs-findings
+        - cs-release
+        - cs-pending
+      skills:
+        - countersign-protocol
+  rovo:skill:
+    - key: countersign-protocol
+      source:
+        dir: skills/countersign-protocol
+      dependencies:
+        tools:
+          - cs-check
+          - cs-perform
+          - cs-request
+          - cs-provenance
+  rovo:mcp:
+    - key: countersign-mcp
+      name: Countersign
+      tools:
+        - cs-check
+        - cs-perform
+        - cs-request
+        - cs-provenance
+        - cs-findings
+        - cs-release
+        - cs-pending
+  action:
+    - key: cs-check
+      name: Check agent authorization
+      function: csCheck
+      actionVerb: GET
+      description: Before an AI agent changes a Jira work item, ask Countersign whether a human has authorized that agent to make this change. Returns allowed true or false, the covering mandate, or why not. Read-only.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: Jira work item key, for example PROJ-123
+        action:
+          title: Action
+          type: string
+          required: true
+          description: "One of: transition (move to a status), edit (change a field), assign, comment"
+        field:
+          title: Field
+          type: string
+          required: false
+          description: "For edit only: priority, labels, summary or duedate"
+        value:
+          title: Value
+          type: string
+          required: false
+          description: Target status for transition, new value for edit, user name for assign, or comment text
+        agent:
+          title: Agent name
+          type: string
+          required: false
+          description: Name of the AI agent that wants to act, for example Claude Code, Cursor or Rovo
+    - key: cs-perform
+      name: Make a Jira change under a mandate
+      function: csPerform
+      actionVerb: UPDATE
+      description: Make a Jira change for an AI agent (move status, edit priority, labels, summary or due date, assign, comment). Runs only under a human mandate and records who authorized it; otherwise asks a person and returns pending-countersign. Never retry.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: Jira work item key, for example PROJ-123
+        action:
+          title: Action
+          type: string
+          required: true
+          description: "One of: transition, edit, assign, comment"
+        field:
+          title: Field
+          type: string
+          required: false
+          description: "For edit only: priority, labels (+label adds, -label removes), summary or duedate (YYYY-MM-DD)"
+        value:
+          title: Value
+          type: string
+          required: false
+          description: Target status for transition, new value for edit, user name for assign, or comment text
+        rationale:
+          title: Rationale
+          type: string
+          required: true
+          description: One or two sentences on why the change is needed, shown to the human approver
+        agent:
+          title: Agent name
+          type: string
+          required: false
+          description: Name of the AI agent that is acting, for example Claude Code, Cursor or Rovo
+    - key: cs-request
+      name: Ask a human to countersign
+      function: csRequest
+      actionVerb: CREATE
+      description: Ask the accountable person (goal owner from Teamwork Graph, assignee or project lead) to authorize a Jira change an AI agent wants to make. Comments on the work item and notifies them.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: Jira work item key, for example PROJ-123
+        action:
+          title: Action
+          type: string
+          required: true
+          description: "One of: transition, edit, assign, comment"
+        field:
+          title: Field
+          type: string
+          required: false
+          description: "For edit only: priority, labels, summary or duedate"
+        value:
+          title: Value
+          type: string
+          required: false
+          description: Target status, new field value, user name, or comment text
+        rationale:
+          title: Rationale
+          type: string
+          required: true
+          description: Why the change is needed, for the approver
+        agent:
+          title: Agent name
+          type: string
+          required: false
+          description: Name of the AI agent asking, for example Claude Code, Cursor or Rovo
+    - key: cs-provenance
+      name: Show who pressed go
+      function: csProvenance
+      actionVerb: GET
+      description: Chain of custody for a Jira work item, with every change, who made it (person, automation rule, app or AI agent) and which human authorized each agent change.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: Jira work item key, for example PROJ-123
+    - key: cs-findings
+      name: Find unauthorized agent changes
+      function: csFindings
+      actionVerb: GET
+      description: Lists recent Jira changes in a project that automation rules, apps or AI agents made without a human mandate, with a trust score per agent.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key, for example PROJ
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days back to look (default 7, at most 90)
+    - key: cs-release
+      name: Check release provenance
+      function: csRelease
+      actionVerb: GET
+      description: Release readiness for a Jira fix version, showing whether every agent change in the release traces back to a human decision and which changes still need one.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key, for example PROJ
+        version:
+          title: Release
+          type: string
+          required: false
+          description: Release (fix version) name; defaults to the next unreleased one
+    - key: cs-pending
+      name: List pending countersigns
+      function: csPending
+      actionVerb: GET
+      description: Lists changes AI agents have asked for that are still waiting for a human to countersign them.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Jira project key, for example PROJ. Leave empty for all projects
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: watch
+      handler: index.onIssueEvent
+    - key: csCheck
+      handler: index.csCheck
+    - key: csPerform
+      handler: index.csPerform
+    - key: csRequest
+      handler: index.csRequest
+    - key: csProvenance
+      handler: index.csProvenance
+    - key: csFindings
+      handler: index.csFindings
+    - key: csRelease
+      handler: index.csRelease
+    - key: csPending
+      handler: index.csPending
+resources:
+  - key: app
+    path: static/app/dist
+  - key: icons
+    path: static/icons
+  - key: prompts
+    path: prompts
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - manage:jira-project
+    - storage:app
+    - read:graph:issue:jira
+    - read:graph:project:jira
+    - read:graph:goal:atlassian
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+    - read:graph:project:atlassian
+    - read:space:confluence
+    - read:page:confluence
+    - write:page:confluence
+  content:
+    styles:
+      - unsafe-inline
+app:
+  id: ari:cloud:ecosystem::app/f8bede06-38c0-4ce4-a749-6eafd13e9dcc
+  runtime:
+    name: nodejs24.x
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
+  rovo:
+    tag: csign
+    description: Every AI agent change in Jira, traced to the human who authorized it.
+    keywords:
+      - agents
+      - audit
+      - approvals
+      - provenance
