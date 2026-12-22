@@ -2,7 +2,7 @@
 // human mandates the moment it happens. Unauthorized ones are flagged on the work item.
 import { getSettings, getAppAccount } from './lib/settings.js';
 import { getUser, addComment, notifyUsers, getProject } from './lib/jira.js';
-import { classifyActor, evaluateAgentChange, capabilityOf, causedByMove, describeChange, VERDICT } from './lib/engine.js';
+import { classifyActor, evaluateAgentChange, capabilityOf, isChange, describeChange, VERDICT } from './lib/engine.js';
 import { listMandates } from './lib/mandates.js';
 import { pauseState, pauseWindows } from './lib/pause.js';
 import { rememberAgent } from './lib/audit.js';
@@ -38,7 +38,7 @@ export async function onIssueEvent(event) {
     const items =
       event.eventType === 'avi:jira:created:issue'
         ? [{ field: 'Work item', fieldId: null, fromString: null, toString: issue.fields?.summary || issueKey }]
-        : (event.changelog?.items || []).filter((it, _, items) => !causedByMove(it, items));
+        : (event.changelog?.items || []).filter((it, _, items) => isChange(it, items));
     if (!items.length) return;
 
     const [all, pause] = await Promise.all([listMandates(projectKey), pauseState(projectKey)]);

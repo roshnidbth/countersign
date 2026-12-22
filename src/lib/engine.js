@@ -222,9 +222,11 @@ export function toTs(value) {
   return Number.isFinite(t) ? t : 0;
 }
 
-// Moving to a done status makes Jira set the resolution too. That is one action, not two.
-export function causedByMove(item, items = []) {
-  return same(item.field, 'resolution') && items.some((it) => same(it.field, 'status'));
+// Not every line in Jira's history is a change someone made. A move to the status an item is already in changes nothing,
+// and a move to a done status makes Jira set the resolution too: that is one action, not two.
+export function isChange(item, items = []) {
+  const still = (it) => (it.from ?? null) === (it.to ?? null) && (it.fromString ?? null) === (it.toString ?? null);
+  return !still(item) && !(same(item.field, 'resolution') && items.some((it) => same(it.field, 'status') && !still(it)));
 }
 
 // Turns Jira change histories for one issue into flat ledger entries.
@@ -237,7 +239,7 @@ export function entriesFromHistories(issue, histories, ctx) {
     (h.items || []).forEach((it, idx) => {
       const field = it.field;
       if (!field) return;
-      if (causedByMove(it, h.items)) return;
+      if (!isChange(it, h.items)) return;
       // Countersign's own housekeeping label is not a change anyone needs to review.
       if (actor.type === 'countersign' && same(field, 'labels') && String(it.toString || '').includes('countersign-')) {
         const added = String(it.toString || '').split(' ').filter((l) => !String(it.fromString || '').split(' ').includes(l));

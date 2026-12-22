@@ -13,7 +13,7 @@ import {
   applyAttributions,
   toTs,
   VERDICT,
-  causedByMove,
+  isChange,
 } from '../src/lib/engine.js';
 
 const APP = 'app-countersign';
@@ -45,7 +45,7 @@ test('reads epoch-millisecond times from the bulk changelog API', () => {
   assert.equal(toTs('2026-12-20T10:00:00.000-0500'), Date.parse('2026-12-20T15:00:00.000Z'));
 });
 
-test('counts a status move and the resolution Jira sets with it as one change', () => {
+test('counts what changed once: a move and its resolution are one change, a move to the same status is none', () => {
   const items = [
     { field: 'resolution', fieldId: 'resolution', fromString: null, toString: 'Done' },
     { field: 'status', fieldId: 'status', fromString: 'To Do', toString: 'Done' },
@@ -54,7 +54,14 @@ test('counts a status move and the resolution Jira sets with it as one change', 
   assert.deepEqual(entries.map((e) => e.id), ['m1-1'], 'ids keep their original position');
   const alone = entriesFromHistories(issue, [history('m2', automation, 2, [items[0]])], ctx);
   assert.equal(alone.length, 1, 'a resolution edited on its own still counts');
-  assert.deepEqual(items.filter((it) => !causedByMove(it, items)).map((it) => it.field), ['status'], 'the live watch uses the same rule');
+  assert.deepEqual(items.filter((it) => isChange(it, items)).map((it) => it.field), ['status'], 'the live watch uses the same rule');
+
+  const stayed = { field: 'status', fieldId: 'status', from: '9', fromString: 'Done', to: '9', toString: 'Done' };
+  assert.deepEqual(entriesFromHistories(issue, [history('m3', automation, 3, [stayed])], ctx), [], 'nobody has to sign for nothing');
+  const reworded = { field: 'resolution', fieldId: 'resolution', from: '1', fromString: 'Done', to: '2', toString: 'Declined' };
+  assert.deepEqual(entriesFromHistories(issue, [history('m4', automation, 4, [stayed, reworded])], ctx).map((e) => e.field), ['resolution'], 'a resolution changed on the way still counts');
+  const ranked = { field: 'Rank', from: '', fromString: '', to: '', toString: 'Ranked higher' };
+  assert.equal(isChange(ranked, [ranked]), true, 'only identical before and after count as nothing');
 });
 
 test('maps fields to capabilities', () => {

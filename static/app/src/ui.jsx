@@ -220,30 +220,34 @@ export function Kpi({ label, value, hint, tone }) {
   );
 }
 
-export function Ring({ value = 0, size = 96, label = 'traced' }) {
+// No value means no agent changes: there is nothing to trace, so it shows no percentage and no color.
+export function Ring({ value = null, size = 96, label = 'traced' }) {
   const r = size / 2 - 8;
   const c = 2 * Math.PI * r;
-  const v = Math.max(0, Math.min(100, value));
+  const none = value === null;
+  const v = Math.max(0, Math.min(100, value || 0));
   const color = v >= 90 ? 'var(--cs-ok-icon)' : v >= 60 ? 'var(--cs-warn-icon)' : 'var(--cs-bad-icon)';
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${v}% ${label}`}>
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={none ? 'No agent changes yet' : `${v}% ${label}`}>
       <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--cs-neutral-hover)" strokeWidth="10" />
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth="10"
-        strokeDasharray={`${(v / 100) * c} ${c}`}
-        strokeLinecap="round"
-        transform={`rotate(-90 ${size / 2} ${size / 2})`}
-      />
+      {none ? null : (
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth="10"
+          strokeDasharray={`${(v / 100) * c} ${c}`}
+          strokeLinecap="round"
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+        />
+      )}
       <text x="50%" y="48%" textAnchor="middle" fontSize={size / 4.2} fontWeight="700" fill="var(--cs-ink)">
-        {v}%
+        {none ? 0 : `${v}%`}
       </text>
       <text x="50%" y="66%" textAnchor="middle" fontSize={size / 10} fill="var(--cs-subtle)">
-        {label}
+        {none ? 'by agents' : label}
       </text>
     </svg>
   );

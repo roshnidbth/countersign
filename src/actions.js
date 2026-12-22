@@ -210,7 +210,9 @@ export async function csFindings(payload, context) {
     return {
       projectKey,
       days,
-      coverage: `${ledger.summary.coverage}% of ${ledger.summary.agentChanges} agent change(s) were authorized by a human`,
+      coverage: ledger.summary.agentChanges
+        ? `${ledger.summary.coverage}% of ${ledger.summary.agentChanges} agent change(s) were authorized by a human`
+        : 'No agent changes are recorded in this period',
       unauthorizedCount: queue.length,
       unauthorized: queue.slice(0, 15).map((e) => ({
         issueKey: e.issueKey,

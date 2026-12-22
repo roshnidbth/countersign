@@ -199,6 +199,7 @@ test('an MCP client without a session works, for exactly what that account may s
   assert.equal((await mia('csProvenance', { issueKey: 'OPEN-2' })).status, 'error', 'a security level counts as hidden');
   const findings = await mia('csFindings', { projectKey: 'OPEN' });
   assert.deepEqual(findings.stoppedAtGate.map((s) => s.issueKey), ['OPEN-1']);
+  assert.equal(findings.coverage, 'No agent changes are recorded in this period', 'not a percentage of nothing');
   const release = await mia('csRelease', { projectKey: 'OPEN' });
   assert.equal(release.release, 'Release 1');
   assert.doesNotMatch(JSON.stringify([findings, release]), /OPEN-2|Initech/);

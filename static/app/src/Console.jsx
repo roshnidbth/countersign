@@ -218,7 +218,7 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh, onPause }) {
   return (
     <div className="cs-stack">
       <Card className="cs-hero">
-        <Ring value={s.coverage} size={104} />
+        <Ring value={s.agentChanges ? s.coverage : null} size={104} />
         <div>
           <h2>
             {s.agentChanges
