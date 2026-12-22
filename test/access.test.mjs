@@ -202,6 +202,7 @@ test('an MCP client without a session works, for exactly what that account may s
   assert.equal(findings.coverage, 'No agent changes are recorded in this period', 'not a percentage of nothing');
   const release = await mia('csRelease', { projectKey: 'OPEN' });
   assert.equal(release.release, 'Release 1');
+  assert.deepEqual(release.pressedGo, [], 'nobody signed for anything here, so nobody is named');
   assert.doesNotMatch(JSON.stringify([findings, release]), /OPEN-2|Initech/);
 
   const [askedAt, asked] = [...disk].find(([k, v]) => k.startsWith('r:') && v.issueKey === 'OPEN-1');

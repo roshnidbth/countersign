@@ -262,6 +262,7 @@ export async function csRelease(payload, context) {
         reviewedAfterwards: report.totals.agentChanges - report.totals.authorized - report.totals.open,
         stillNeedDecision: report.totals.open,
       },
+      pressedGo: report.pressedGo.slice(0, 10),
       needsDecision: report.items
         .filter((i) => i.openFindings)
         .map((i) => ({ issueKey: i.key, findings: i.findings.map((f) => `${f.agent} ${f.change}: ${f.reason}`) })),

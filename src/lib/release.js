@@ -2,7 +2,7 @@
 import api, { route } from '@forge/api';
 import { getVersions, siteBaseUrl, browseUrl } from './jira.js';
 import { projectLedger } from './ledger.js';
-import { needsReview, VERDICT, describeChange } from './engine.js';
+import { needsReview, VERDICT, describeChange, whoPressedGo } from './engine.js';
 import { recordAudit } from './audit.js';
 import { GatewayError } from './util.js';
 
@@ -80,6 +80,7 @@ export async function releaseReport(projectKey, versionId, cloudId = null, who =
       coverage: ledger.summary.coverage,
     },
     agents: ledger.summary.agents,
+    pressedGo: whoPressedGo(ledger.entries),
     items,
   };
 }

@@ -98,7 +98,7 @@ Where to look in the code:
 5. **Pause:** press **Pause agents** at the top of the page, and see on the **Mandates** tab that nothing counts any more. Then resume.
 6. **On the work item:** open a demo item. In the right sidebar, under **Apps**, expand **Countersign**, then open **Chain of custody**.
 7. **Search:** on the **Ledger** tab, click a tile under **Search it in Jira**. Jira's own search opens with the query filled in. **Download CSV** saves what is on screen, and **Signatures** shows the audit trail.
-8. **Rovo:** open Rovo chat, switch to the **Countersign** agent, and ask *"Who pressed go on KEY-1?"* or *"Move KEY-1 to Done"*. Without a mandate it asks you to countersign instead of acting.
+8. **Rovo:** open Rovo chat, switch to the **Countersign** agent, and ask *"Who pressed go in KEY?"*, *"Who pressed go on KEY-1?"* or *"Move KEY-1 to Done"*. Without a mandate it asks you to countersign instead of acting.
 9. **Teamwork Graph:** link a work item to a goal (the **Goals** field), then ask the Countersign agent to change it. The request goes to the goal's owner.
 10. **Automation:** turn on any Jira automation rule that edits a work item, trigger it, and watch Countersign flag the change. If the rule moves work through a gated transition, Jira refuses the move instead.
 11. **MCP:** Atlassian Administration → Apps → Sites → your site → Connected apps → Countersign, scroll down to Tools and click **Enable tools**, then connect your MCP client to `https://mcp.atlassian.com/forge/f8bede06-38c0-4ce4-a749-6eafd13e9dcc`. The **Connect agents** tab has ready-made setup for Claude Code and Cursor. Ask your agent to move a work item: nothing changes until a person signs.
