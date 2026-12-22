@@ -339,24 +339,27 @@ export function useToast() {
 
 // ---------- data hook ----------
 
+// The first dependency says whose data this is (a project or a work item). Anything after it only asks for a
+// refresh, which keeps the old data on screen. Another project's data is never shown while the new one loads.
 export function useResource(loader, deps = []) {
-  const [state, setState] = useState({ loading: true, data: null, error: null });
+  const id = deps[0];
+  const [state, setState] = useState({ id, loading: true, data: null, error: null });
   const counter = useRef(0);
   const load = useCallback(async () => {
     const n = ++counter.current;
-    setState((s) => ({ ...s, loading: true, error: null }));
+    setState((s) => ({ id, loading: true, data: s.id === id ? s.data : null, error: null }));
     try {
       const data = await loader();
-      if (n === counter.current) setState({ loading: false, data, error: null });
+      if (n === counter.current) setState({ id, loading: false, data, error: null });
     } catch (error) {
-      if (n === counter.current) setState({ loading: false, data: null, error });
+      if (n === counter.current) setState({ id, loading: false, data: null, error });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   useEffect(() => {
     load();
   }, [load]);
-  return { ...state, reload: load };
+  return state.id === id ? { ...state, reload: load } : { loading: true, data: null, error: null, reload: load };
 }
 
 export function CopyButton({ text, label = 'Copy' }) {

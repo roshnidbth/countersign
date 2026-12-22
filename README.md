@@ -11,22 +11,21 @@ Countersign is a Forge app that answers it. Agents ask before they act, people s
 ## How it works
 
 ```mermaid
-flowchart LR
-  A["Rovo agent or<br/>any MCP client"] -->|asks through Countersign| G{"Signed mandate<br/>for this change?"}
-  B["Automation rule,<br/>app or script"] -->|just moves the work| W["Jira workflow:<br/>Countersign gate"]
-  W --> G
-  G -->|yes| J["Jira changes, and the<br/>change carries the signature"]
-  G -->|no| R["Nothing changes.<br/>The accountable person is asked"]
-  R -->|countersigns| J
-  R -->|declines| X["The agent is told no"]
-  B -.->|edits a field, or moves work<br/>where there is no gate| F["Flagged on the work item.<br/>Sign it or revert it"]
+flowchart TD
+  A["Rovo agent or MCP client"] -->|asks Countersign| G{"Is there a<br/>signed mandate?"}
+  B["Automation rule, app or script"] -->|moves work through<br/>the Countersign gate| G
+  B -->|edits a field| F["Flagged within seconds.<br/>Sign it or revert it"]
+  G -->|yes| J["The change is made and<br/>carries the signature"]
+  G -->|no| R["Nothing changes.<br/>The right person is asked"]
+  R -->|they countersign| J
+  R -->|they decline| X["Nothing changes"]
 ```
 
 | | |
 |---|---|
 | **Requests** | An agent with no permission changes nothing. The right person is asked instead: the owner of the goal the work contributes to (Teamwork Graph), then the assignee, then the project lead. They decide in one click on the work item: once, for this item, or project-wide. |
 | **Before you sign** | Every request comes with a brief: what still blocks the work item, open subtasks, unsigned agent changes, whether it moved since the agent asked, the release and its due date, the goal, and this agent's record. What the signer saw is kept with their decision. |
-| **Workflow gate** | A Jira workflow rule. Add it to a transition, and Jira checks with Countersign *before* anything moves through it. Automations, apps and scripts without a mandate are refused, and their attempt becomes a request. People pass, unless the work item carries agent changes nobody signed. |
+| **Workflow gate** | A Jira workflow rule. Add it to a transition, and Jira checks with Countersign *before* anything moves through it. Automations, apps and scripts without a mandate are refused, and their attempt becomes a request for the assignee or project lead. People pass, unless the work item carries agent changes nobody signed. |
 | **Mandates** | People sign scoped, expiring permissions: *which agent, which actions, where, until when, and why*. Agents can never grant themselves one. |
 | **Earned trust** | Sign the same thing three times in a row and Countersign suggests a 7-day mandate. A decline, a revert or a revoke starts the count again, and a revert under a mandate suggests taking it back. |
 | **Pause** | One switch suspends every mandate in a project. The gate turns agents away until the person who paused them, or a project admin, resumes them. |

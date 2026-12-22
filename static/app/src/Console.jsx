@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Fragment, useEffect, useMemo, useState } from 'react';
 import { router } from '@forge/bridge';
 import { call } from './api.js';
 import {
@@ -95,27 +95,30 @@ export function Console({ boot, initialProject }) {
       {o?.pause?.active ? <PausedBanner projectKey={projectKey} pause={o.pause.active} onChanged={refresh} /> : null}
       {pausing ? <PauseDialog projectKey={projectKey} mandates={o?.activeMandates || 0} onClose={() => setPausing(false)} onChanged={refresh} /> : null}
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      {!projectKey ? (
-        <Empty title="No projects yet">Create a Jira project, then come back to see who pressed go.</Empty>
-      ) : overview.error ? (
-        <ErrorBanner error={overview.error} onRetry={overview.reload} />
-      ) : tab === 'overview' ? (
-        <Overview o={o} loading={overview.loading} projectKey={projectKey} boot={boot} goTo={setTab} refresh={refresh} onPause={() => setPausing(true)} />
-      ) : tab === 'inbox' ? (
-        <Inbox projectKey={projectKey} refresh={refresh} tick={tick} paused={Boolean(o?.pause?.active)} />
-      ) : tab === 'review' ? (
-        <Review o={o} loading={overview.loading} refresh={refresh} />
-      ) : tab === 'mandates' ? (
-        <Mandates projectKey={projectKey} boot={boot} refresh={refresh} tick={tick} suggestions={o?.suggestions} paused={Boolean(o?.pause?.active)} />
-      ) : tab === 'ledger' ? (
-        <Ledger projectKey={projectKey} tick={tick} refresh={refresh} />
-      ) : tab === 'releases' ? (
-        <Releases projectKey={projectKey} boot={boot} />
-      ) : tab === 'connect' ? (
-        <Connect boot={boot} projectKey={projectKey} />
-      ) : (
-        <Controls boot={boot} o={o} projectKey={projectKey} refresh={refresh} />
-      )}
+      {/* The key gives each project a clean slate: no half-filled form or picked release carries over. */}
+      <Fragment key={projectKey}>
+        {!projectKey ? (
+          <Empty title="No projects yet">Create a Jira project, then come back to see who pressed go.</Empty>
+        ) : overview.error ? (
+          <ErrorBanner error={overview.error} onRetry={overview.reload} />
+        ) : tab === 'overview' ? (
+          <Overview o={o} loading={overview.loading} projectKey={projectKey} boot={boot} goTo={setTab} refresh={refresh} onPause={() => setPausing(true)} />
+        ) : tab === 'inbox' ? (
+          <Inbox projectKey={projectKey} refresh={refresh} tick={tick} paused={Boolean(o?.pause?.active)} />
+        ) : tab === 'review' ? (
+          <Review o={o} loading={overview.loading} refresh={refresh} />
+        ) : tab === 'mandates' ? (
+          <Mandates projectKey={projectKey} boot={boot} refresh={refresh} tick={tick} suggestions={o?.suggestions} paused={Boolean(o?.pause?.active)} />
+        ) : tab === 'ledger' ? (
+          <Ledger projectKey={projectKey} tick={tick} refresh={refresh} />
+        ) : tab === 'releases' ? (
+          <Releases projectKey={projectKey} boot={boot} />
+        ) : tab === 'connect' ? (
+          <Connect boot={boot} projectKey={projectKey} />
+        ) : (
+          <Controls boot={boot} o={o} projectKey={projectKey} refresh={refresh} />
+        )}
+      </Fragment>
     </div>
   );
 }
