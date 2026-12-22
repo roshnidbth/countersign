@@ -806,7 +806,7 @@ function Connect({ boot, projectKey }) {
         <h3>Connect a coding agent in three steps</h3>
         <ol className="cs-steps cs-mt">
           <li>
-            <b>Turn on external tools</b> (site admin, once): Atlassian Administration → Apps → Sites → your site → Connected apps → Countersign → <b>Tools</b>, then switch on the Countersign tools.
+            <b>Turn on external tools</b> (site admin, once): Atlassian Administration → Apps → Sites → your site → Connected apps → Countersign, then scroll down to Tools and click <b>Enable tools</b>.
           </li>
           <li>
             <b>Add the server.</b> Claude Code:

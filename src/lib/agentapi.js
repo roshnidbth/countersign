@@ -60,9 +60,9 @@ export async function agentPerform({ issueKey, action, field, value, rationale, 
     status: 'pending-countersign',
     message: `${duplicate ? 'A request is already waiting' : 'Not done yet'}: no human has authorized ${agent.agentName} to ${describeRequest(
       request,
-    )} (${check.reason}). ${request.approver?.displayName || 'A project admin'} has been asked to countersign it${
-      request.approver?.why ? ` because they ${request.approver.why.replace(/^./, (c) => c.toLowerCase())}` : ''
-    }. Do not retry or work around this; tell the user the change is waiting for a human.`,
+    )} (${check.reason}). ${request.approver?.displayName || 'A project admin'} has been asked to countersign it.${
+      request.approver?.why ? ` Why them: ${request.approver.why}.` : ''
+    } Do not retry or work around this; tell the user the change is waiting for a human.`,
     requestId: request.id,
     approver: request.approver?.displayName || null,
     issueKey: issue.key,

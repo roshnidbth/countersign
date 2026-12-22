@@ -30,7 +30,7 @@ Countersign is a Forge app that gives agents their own accountable way to change
 
 ## Try it (for judges)
 
-1. **Install** with the link in the submission and accept the scopes. To publish reports, also connect Confluence (Atlassian Administration → Connected apps → Countersign).
+1. **Install:** open the link in the submission as a site admin and click **Get app**. Choose a site with Jira, tick Confluence too if you want to publish release reports, and install.
 2. In Jira, open **Apps → Countersign** and pick any software project. Click **Run the demo**. In about 15 seconds it creates a small release and lets a demo agent act through the real gateway:
    - one change is allowed by its mandate,
    - two are blocked and sent to you as requests,
@@ -42,7 +42,7 @@ Countersign is a Forge app that gives agents their own accountable way to change
 7. **Rovo:** open Rovo chat, switch to the **Countersign** agent, and ask *"Who pressed go on KEY-1?"* or *"Move KEY-1 to Done"*. Without a mandate it asks you to countersign instead of acting.
 8. **Teamwork Graph routing:** link a work item to a goal (the **Goals** field), then ask the Countersign agent to change it. The request goes to the goal's owner.
 9. **Automation:** turn on any Jira automation rule that edits a work item, trigger it, and watch Countersign flag the change.
-10. **MCP (optional):** Atlassian Administration → Apps → Sites → your site → Connected apps → Countersign → Tools, enable the tools, then connect your MCP client to `https://mcp.atlassian.com/forge/f8bede06-38c0-4ce4-a749-6eafd13e9dcc`.
+10. **MCP:** Atlassian Administration → Apps → Sites → your site → Connected apps → Countersign, scroll down to Tools and click **Enable tools**, then connect your MCP client to `https://mcp.atlassian.com/forge/f8bede06-38c0-4ce4-a749-6eafd13e9dcc`. The **Connect agents** tab has ready-made setup for Claude Code and Cursor. Ask your agent to move a work item: nothing changes until a person signs.
 
 ## Security model
 
