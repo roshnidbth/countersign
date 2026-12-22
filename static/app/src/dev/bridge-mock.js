@@ -155,6 +155,7 @@ const responses = {
     audit,
     liveFindings: [],
   }),
+  'audit.list': () => audit,
   'project.ledger': () => ({ entries: projectEntries.map((e) => ({ ...e, revertable: true })), summary: projectSummary, issuesScanned: issues.length }),
   'issue.ledger': ({ issueKey }) => {
     const i = issues.find((x) => x.key === issueKey) || issues[0];

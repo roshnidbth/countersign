@@ -22,6 +22,7 @@ const PATHS = {
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   undo: 'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
   external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  download: 'M12 4v11M7 11l5 5 5-5M5 20h14',
   refresh: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6',
   copy: 'M9 9h10v10H9zM5 15V5h10',
   pause: 'M8 6v12M9 6v12M15 6v12M16 6v12',

@@ -33,6 +33,23 @@ export const CHANNEL_LABEL = {
   gate: 'stopped at the workflow gate',
 };
 
+// How an entry in Countersign's own audit trail reads, between the person and what it was about.
+export const AUDIT_VERB = {
+  'agents.paused': 'paused',
+  'agents.resumed': 'resumed',
+  'gate.stopped': 'was stopped at the gate, trying to',
+  'gate.held': 'was held at the gate, trying to',
+  'mandate.granted': 'granted a mandate:',
+  'mandate.revoked': 'revoked a mandate:',
+  'request.created': 'asked to',
+  'request.approved': 'countersigned:',
+  'request.denied': 'declined:',
+  'request.closed': 'closed as already done:',
+  'change.reverted': 'reverted',
+  'change.acknowledged': 'countersigned after the fact:',
+  'report.published': 'published',
+};
+
 export function timeAgo(ts) {
   if (!ts) return '';
   const s = Math.round((Date.now() - ts) / 1000);

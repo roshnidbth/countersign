@@ -345,7 +345,7 @@ export function defineResolvers(resolver) {
 
   resolver.define('users.search', safe(async ({ query }) => (query ? searchUsers(query) : [])));
 
-  resolver.define('audit.list', safe(async ({ projectKey }) => readable(projectKey, () => listAudit({ projectKey, max: 100 }))));
+  resolver.define('audit.list', safe(async ({ projectKey }) => readable(projectKey, () => listAudit({ projectKey, max: 500 }))));
 
   resolver.define(
     'demo.step',

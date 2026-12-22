@@ -24,7 +24,8 @@ import {
   Dialog,
 } from './ui.jsx';
 import { Timeline, RequestCard, MandateRow, ReviewActions, Suggestions, openGrantModal } from './components.jsx';
-import { KIND_LABEL, timeAgo, describeChange, verbForKey, fullDate, withStops } from './format.js';
+import { AUDIT_VERB, KIND_LABEL, timeAgo, describeChange, verbForKey, fullDate, withStops } from './format.js';
+import { auditCsv, ledgerCsv, saveCsv } from './csv.js';
 
 function remembered() {
   try {
@@ -41,6 +42,11 @@ export function Console({ boot, initialProject }) {
     initialProject || (saved && projects.some((p) => p.key === saved) ? saved : projects[0]?.key) || '',
   );
   const [tab, setTab] = useState('overview');
+  const [ledgerView, setLedgerView] = useState('agents');
+  const goTo = (id, view = 'agents') => {
+    setLedgerView(view);
+    setTab(id);
+  };
   const [pausing, setPausing] = useState(false);
   const [tick, setTick] = useState(0);
   const [settings, setSettings] = useState(boot.settings); // kept here, so a saved change survives switching tabs
@@ -96,7 +102,7 @@ export function Console({ boot, initialProject }) {
       </div>
       {o?.pause?.active ? <PausedBanner projectKey={projectKey} pause={o.pause.active} onChanged={refresh} /> : null}
       {pausing ? <PauseDialog projectKey={projectKey} mandates={o?.activeMandates || 0} onClose={() => setPausing(false)} onChanged={refresh} /> : null}
-      <Tabs tabs={tabs} value={tab} onChange={setTab} />
+      <Tabs tabs={tabs} value={tab} onChange={(id) => goTo(id)} />
       {/* The key gives each project a clean slate: no half-filled form or picked release carries over. */}
       <Fragment key={projectKey}>
         {!projectKey ? (
@@ -104,7 +110,7 @@ export function Console({ boot, initialProject }) {
         ) : overview.error ? (
           <ErrorBanner error={overview.error} onRetry={overview.reload} />
         ) : tab === 'overview' ? (
-          <Overview o={o} loading={overview.loading} projectKey={projectKey} boot={boot} goTo={setTab} refresh={refresh} onPause={() => setPausing(true)} />
+          <Overview o={o} loading={overview.loading} projectKey={projectKey} boot={boot} goTo={goTo} refresh={refresh} onPause={() => setPausing(true)} />
         ) : tab === 'inbox' ? (
           <Inbox projectKey={projectKey} refresh={refresh} tick={tick} paused={Boolean(o?.pause?.active)} />
         ) : tab === 'review' ? (
@@ -112,7 +118,7 @@ export function Console({ boot, initialProject }) {
         ) : tab === 'mandates' ? (
           <Mandates projectKey={projectKey} boot={boot} refresh={refresh} tick={tick} suggestions={o?.suggestions} paused={Boolean(o?.pause?.active)} />
         ) : tab === 'ledger' ? (
-          <Ledger projectKey={projectKey} tick={tick} refresh={refresh} />
+          <Ledger key={ledgerView} projectKey={projectKey} tick={tick} refresh={refresh} startWith={ledgerView} />
         ) : tab === 'releases' ? (
           <Releases projectKey={projectKey} boot={boot} />
         ) : tab === 'connect' ? (
@@ -331,26 +337,17 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh, onPause }) {
             </div>
           </Card>
           <Card>
-            <h3>Signatures</h3>
-            <p className="cs-sub">Countersign’s own audit trail: who granted, approved, declined and reviewed</p>
-            <div className="cs-mt">
+            <div className="cs-row">
+              <h3>Signatures</h3>
+              <span className="cs-spacer" />
               {o.audit.length ? (
-                o.audit.map((a) => (
-                  <div key={a.id} className="cs-mini">
-                    <Icon name={AUDIT_ICON[a.type] || 'pen'} size={16} color="var(--cs-ink-purple)" />
-                    <div>
-                      <b>{a.byName}</b> {AUDIT_VERB[a.type] || a.type} <span className="cs-muted">{a.subject}</span>
-                      <div className="cs-faint">
-                        {timeAgo(a.ts)}
-                        {a.detail ? ` · ${a.detail}` : ''}
-                      </div>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <p className="cs-muted">No signatures yet.</p>
-              )}
+                <Button small appearance="subtle" onClick={() => goTo('ledger', 'signatures')}>
+                  See all
+                </Button>
+              ) : null}
             </div>
+            <p className="cs-sub">Countersign’s own audit trail: who granted, approved, declined and reviewed</p>
+            <div className="cs-mt">{o.audit.length ? <AuditRows rows={o.audit} /> : <p className="cs-muted">No signatures yet.</p>}</div>
           </Card>
         </div>
       </div>
@@ -367,31 +364,33 @@ function authorizedHint(c) {
   return parts.join(' · ') || 'none yet';
 }
 
+function AuditRows({ rows, exact = false }) {
+  return rows.map((a) => (
+    <div key={a.id} className="cs-mini">
+      <Icon name={AUDIT_ICON[a.type] || 'pen'} size={16} color="var(--cs-ink-purple)" />
+      <div>
+        <b>{a.byName}</b> {AUDIT_VERB[a.type] || a.type} <span className="cs-muted">{a.subject}</span>
+        <div className="cs-faint">
+          {exact ? fullDate(a.ts) : timeAgo(a.ts)}
+          {a.detail ? ` · ${a.detail}` : ''}
+        </div>
+      </div>
+    </div>
+  ));
+}
+
 const AUDIT_ICON = {
   'request.denied': 'x',
   'request.closed': 'check',
+  'mandate.granted': 'shield',
   'mandate.revoked': 'ban',
+  'change.reverted': 'undo',
+  'report.published': 'external',
   'request.created': 'clock',
   'agents.paused': 'pause',
   'agents.resumed': 'play',
   'gate.stopped': 'gate',
   'gate.held': 'gate',
-};
-
-const AUDIT_VERB = {
-  'agents.paused': 'paused',
-  'agents.resumed': 'resumed',
-  'gate.stopped': 'was stopped at the gate, trying to',
-  'gate.held': 'was held at the gate, trying to',
-  'mandate.granted': 'granted a mandate:',
-  'mandate.revoked': 'revoked a mandate:',
-  'request.created': 'asked to',
-  'request.approved': 'countersigned:',
-  'request.denied': 'declined:',
-  'request.closed': 'closed as already done:',
-  'change.reverted': 'reverted',
-  'change.acknowledged': 'countersigned after the fact:',
-  'report.published': 'published',
 };
 
 // ---------- demo ----------
@@ -784,9 +783,11 @@ function JiraSearches({ projectKey }) {
   );
 }
 
-function Ledger({ projectKey, tick, refresh }) {
+function Ledger({ projectKey, tick, refresh, startWith }) {
   const res = useResource(() => call('project.ledger', { projectKey, days: 30 }), [projectKey, tick]);
-  const [filter, setFilter] = useState('agents');
+  const [filter, setFilter] = useState(startWith);
+  const onTrail = filter === 'signatures';
+  const trail = useResource(() => (onTrail ? call('audit.list', { projectKey }) : Promise.resolve(null)), [projectKey, tick, onTrail]);
   const [agent, setAgent] = useState('all');
   const entries = useMemo(() => {
     const list = withStops(res.data?.entries, res.data?.stops);
@@ -798,9 +799,9 @@ function Ledger({ projectKey, tick, refresh }) {
       return true;
     });
   }, [res.data, filter, agent]);
-  if (res.loading && !res.data) return <Spinner label="Reading change history" />;
-  if (res.error) return <ErrorBanner error={res.error} onRetry={res.reload} />;
-  const agents = res.data.summary.agents;
+  const view = onTrail ? trail : res;
+  const shown = onTrail ? trail.data || [] : entries;
+  const save = () => saveCsv(`countersign-${projectKey}-${onTrail ? 'signatures' : 'changes'}`, onTrail ? auditCsv(shown) : ledgerCsv(shown));
   return (
     <div className="cs-stack">
       <div className="cs-row">
@@ -812,28 +813,44 @@ function Ledger({ projectKey, tick, refresh }) {
             ['agents', 'Agent changes'],
             ['all', 'Everyone'],
             ['review', 'Needs a decision'],
+            ['signatures', 'Signatures'],
           ]}
         />
-        <select className="cs-select" style={{ width: 220 }} value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="Agent">
-          <option value="all">All agents</option>
-          {agents.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
+        {onTrail ? null : (
+          <select className="cs-select" style={{ width: 200 }} value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="Agent">
+            <option value="all">All agents</option>
+            {(res.data?.summary.agents || []).map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        )}
         <span className="cs-spacer" />
-        <span className="cs-faint">
-          {entries.length} change{entries.length === 1 ? '' : 's'} · {res.data.issuesScanned} work items · 30 days
-        </span>
+        {view.data ? (
+          <span className="cs-faint">
+            {onTrail
+              ? `${shown.length} entr${shown.length === 1 ? 'y' : 'ies'}, newest first`
+              : `${shown.length} change${shown.length === 1 ? '' : 's'} · ${res.data.issuesScanned} work items · 30 days`}
+          </span>
+        ) : null}
+        <Button icon="download" disabled={!shown.length} onClick={save} title="Save what is shown here as a spreadsheet">
+          Download CSV
+        </Button>
       </div>
-      <JiraSearches projectKey={projectKey} />
+      {onTrail ? null : <JiraSearches projectKey={projectKey} />}
       <Card>
-        {entries.length ? (
+        {view.error ? (
+          <ErrorBanner error={view.error} onRetry={view.reload} />
+        ) : !view.data ? (
+          <Spinner label={onTrail ? 'Reading the audit trail' : 'Reading change history'} />
+        ) : onTrail && shown.length ? (
+          <AuditRows rows={shown} exact />
+        ) : shown.length ? (
           <Timeline entries={entries} showIssue onChanged={() => { res.reload(); refresh(); }} />
         ) : (
-          <Empty title="No changes match" art="check">
-            Try another filter.
+          <Empty title={onTrail ? 'No signatures yet' : 'No changes match'} art="check">
+            {onTrail ? 'Grants, approvals, declines and reviews are recorded here.' : 'Try another filter.'}
           </Empty>
         )}
       </Card>

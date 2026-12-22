@@ -39,3 +39,14 @@ Countersign records that link for every change you make.
 
 Call `cs-provenance` with the work item key. It returns the chain of custody: every change, who made it, and which
 human authorized each agent change.
+
+## Finding work in Jira's own search
+
+Countersign keeps these fields in JQL, for searches across work items and projects:
+
+- `unsignedAgentChanges > 0`: an agent change nobody has signed for
+- `waitingForSignature > 0`: an agent is waiting for a person
+- `pressedGo = currentUser()`: your user was the last to sign, and `pressedGoAt >= -7d` says when
+- `agentChanges > 0`: any change by an agent
+
+They help you find work. They never authorize a change, so still call `cs-check` before you act.

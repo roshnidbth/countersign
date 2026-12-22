@@ -39,7 +39,7 @@ flowchart TD
 | **Chain of custody** | A timeline on every work item: changes from people's accounts, and agent changes that were countersigned, mandated, made with a person in the chat, out of scope, or authorized by nobody. Stopped attempts are there too. |
 | **Live watch** | Field edits, and moves without a gate, are checked as they happen. Changes without a mandate are flagged on the work item within seconds. People countersign after the fact, or revert in one click. |
 | **Release check** | Before shipping a fix version: does every recorded agent change trace back to a human decision? Publish the report to Confluence. |
-| **Search** | Sign-offs are fields in Jira's own search: `pressedGo = currentUser()`, `pressedGoAt >= -7d`, `unsignedAgentChanges > 0`, `waitingForSignature > 0` and `agentChanges > 0`. Save one as a filter, or build a board from it. |
+| **Search and export** | Sign-offs are fields in Jira's own search: `pressedGo = currentUser()`, `pressedGoAt >= -7d`, `unsignedAgentChanges > 0`, `waitingForSignature > 0` and `agentChanges > 0`. Save one as a filter, or build a board from it. For an audit, the last 30 days of changes and the audit trail download as CSV. |
 
 ## What Countersign can and can't see
 
@@ -97,7 +97,7 @@ Where to look in the code:
 4. **The gate** takes about a minute to add. On **Controls**, open the workflow and add the **Countersign gate** rule to the transition into Done (the exact clicks are listed there). Then press **Let a rogue script try it**: a script tries to close a work item without asking, and Jira refuses.
 5. **Pause:** press **Pause agents** at the top of the page, and see on the **Mandates** tab that nothing counts any more. Then resume.
 6. **On the work item:** open a demo item. In the right sidebar, under **Apps**, expand **Countersign**, then open **Chain of custody**.
-7. **Search:** on the **Ledger** tab, click a tile under **Search it in Jira**. Jira's own search opens with the query filled in.
+7. **Search:** on the **Ledger** tab, click a tile under **Search it in Jira**. Jira's own search opens with the query filled in. **Download CSV** saves what is on screen, and **Signatures** shows the audit trail.
 8. **Rovo:** open Rovo chat, switch to the **Countersign** agent, and ask *"Who pressed go on KEY-1?"* or *"Move KEY-1 to Done"*. Without a mandate it asks you to countersign instead of acting.
 9. **Teamwork Graph:** link a work item to a goal (the **Goals** field), then ask the Countersign agent to change it. The request goes to the goal's owner.
 10. **Automation:** turn on any Jira automation rule that edits a work item, trigger it, and watch Countersign flag the change. If the rule moves work through a gated transition, Jira refuses the move instead.
@@ -126,6 +126,6 @@ npm test
 forge deploy && forge install
 ```
 
-The tests cover the rules engine, the gate, pausing, the brief, the suggestions, who may see or sign what, and search. They run on Node 24 and don't need a Jira site.
+The tests cover the rules engine, the gate, pausing, the brief, the suggestions, who may see or sign what, search, and the exported record. They run on Node 24 and don't need a Jira site.
 
 [Privacy policy](PRIVACY.md) · [MIT license](LICENSE)
