@@ -26,7 +26,7 @@ export const KIND_LABEL = {
 export const CHANNEL_LABEL = {
   mcp: 'via MCP',
   rovo: 'via Rovo',
-  demo: 'demo',
+  demo: 'in the demo',
   direct: 'direct API call',
   jira: 'in Jira',
   agent: 'via Countersign',
