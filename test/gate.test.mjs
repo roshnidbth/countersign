@@ -41,6 +41,11 @@ test('gate: even Countersign needs a fresh pass for the exact move', () => {
   assert.equal(passIsValid({ ...pass, to: 'To Do', toId: '10000' }, change, NOW), false, 'another status');
 });
 
+test('gate: a move to the status it is already in changes nothing, so nobody is asked', () => {
+  assert.equal(gateDecision({ actor: bot, change: { ...change, from: 'Done' }, now: NOW }).kind, 'unchanged');
+  assert.equal(gateDecision({ actor: bot, change: { ...change, from: null }, now: NOW }).kind, 'stopped', 'if the status is unknown, it asks');
+});
+
 test('pausing suspends mandates, and history made during a pause stays explained', () => {
   assert.equal(gateDecision({ actor: bot, change, mandates: [mandate], pauses: [pause], now: NOW }).kind, 'paused');
   assert.equal(gateDecision({ actor: alice, change, pauses: [pause], now: NOW }).allow, true, 'people are not paused');

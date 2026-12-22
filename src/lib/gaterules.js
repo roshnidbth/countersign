@@ -18,6 +18,8 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function gateDecision({ actor, change, pass = null, mandates = [], pauses = [], unsigned = [], holdPeople = true, now = Date.now() }) {
   if (actor.type === 'system') return { allow: true, kind: 'system' };
+  // Many workflows allow a move to the status a work item is already in. Nothing moves, so there is nothing to sign for.
+  if (change.from && same(change.from, change.to)) return { allow: true, kind: 'unchanged' };
 
   if (actor.type === 'human') {
     if (passIsValid(pass, change, now)) return { allow: true, kind: 'revert' };
