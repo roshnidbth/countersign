@@ -92,6 +92,23 @@ test('unmandated vs out of scope', () => {
   assert.equal(evaluateAgentChange('a-auto', change, [m]).verdict, VERDICT.OUT_OF_SCOPE);
 });
 
+test('a mandate that was revoked, has expired or is used up is no mandate at all', () => {
+  const move = { projectKey: 'PAY', issueKey: 'PAY-7', capability: 'transition', field: 'status', to: 'Done', ts: T0 };
+  const label = { ...move, capability: 'edit', field: 'labels', to: 'skip-qa' };
+  const m = { agentId: 'a-auto', projectKey: 'PAY', capabilities: ['transition'], createdAt: T0 - 5000, revokedAt: T0 - 1000, expiresAt: T0 + 5000 };
+  const revoked = evaluateAgentChange('a-auto', move, [m]);
+  assert.equal(revoked.verdict, VERDICT.UNMANDATED);
+  assert.equal(revoked.reason, 'Its mandate had been revoked');
+  assert.equal(evaluateAgentChange('a-auto', label, [m]).reason, 'No human has granted this agent a mandate here', 'it never covered labels, so it is not mentioned');
+  const expired = { ...m, revokedAt: null, expiresAt: T0 - 1000 };
+  assert.equal(evaluateAgentChange('a-auto', move, [expired]).reason, 'Its mandate had expired');
+  const live = { ...m, revokedAt: null };
+  assert.equal(evaluateAgentChange('a-auto', label, [expired, live]).verdict, VERDICT.OUT_OF_SCOPE, 'a mandate in force is the one to explain');
+  assert.equal(evaluateAgentChange('a-auto', move, [m, live]).verdict, VERDICT.MANDATED);
+  const once = { ...live, issueKey: 'PAY-4', maxUses: 1, uses: 1 };
+  assert.equal(evaluateAgentChange('a-auto', move, [once]).verdict, VERDICT.UNMANDATED, 'one signature for PAY-4 says nothing about PAY-7');
+});
+
 test('judge attributes gateway executions, bypasses and direct automation changes', () => {
   const agentId = delegateAgentId('u-alice', 'Claude Code');
   const histories = [

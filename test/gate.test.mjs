@@ -109,6 +109,10 @@ test('three signatures in a row earn a mandate suggestion; a decline or a revert
   assert.equal(suggestMandates({ ...base, requests: signed(3), reviews: [{ agentId: 'd:1', decision: 'reverted', ts: NOW - 60000 }] }).length, 0);
   const standing = { ...mandate, agentId: 'd:1' };
   assert.equal(suggestMandates({ ...base, requests: signed(3), mandates: [standing] }).length, 0, 'nothing to suggest when a mandate already covers it');
+  const revoked = { ...standing, state: 'revoked', createdAt: NOW - 5000, revokedAt: NOW - 1000 };
+  assert.equal(suggestMandates({ ...base, requests: signed(3), mandates: [revoked] }).length, 0, 'a mandate someone took back is not suggested again');
+  const spent = { ...revoked, maxUses: 1 };
+  assert.equal(suggestMandates({ ...base, requests: signed(3), mandates: [spent] }).length, 1, 'one-time signatures do not reset the count');
 });
 
 test('a revert under a standing mandate suggests taking it back', () => {

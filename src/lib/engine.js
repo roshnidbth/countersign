@@ -124,10 +124,10 @@ export function covers(m, change, { strictUses = false } = {}) {
     return { ok: false, reason: `mandate only covers ${m.issueKey}` };
   }
   const ts = change.ts ?? Date.now();
-  if (m.createdAt && ts < m.createdAt - 1000) return { ok: false, reason: 'change happened before the mandate was granted' };
+  if (m.createdAt && ts < m.createdAt - 1000) return { ok: false, reason: 'mandate was granted after this change' };
   if (m.revokedAt && ts >= m.revokedAt) return { ok: false, reason: 'mandate had been revoked' };
   if (m.expiresAt && ts > m.expiresAt) return { ok: false, reason: 'mandate had expired' };
-  if (strictUses && m.maxUses && (m.uses || 0) >= m.maxUses) return { ok: false, reason: 'mandate was already used' };
+  if (strictUses && isSpent(m)) return { ok: false, reason: 'mandate was already used' };
   const caps = m.capabilities || [];
   if (!caps.includes(change.capability)) {
     return { ok: false, reason: `mandate does not allow ${DOING[change.capability] || change.capability}` };
@@ -140,6 +140,9 @@ export function covers(m, change, { strictUses = false } = {}) {
   }
   return { ok: true, reason: 'covered' };
 }
+
+const isSpent = (m) => Boolean(m.maxUses && (m.uses || 0) >= m.maxUses);
+const inForceAt = (m, ts) => !(m.createdAt && ts < m.createdAt - 1000) && !(m.revokedAt && ts >= m.revokedAt) && !(m.expiresAt && ts > m.expiresAt);
 
 // The pause in force at time `ts`, if any. Pauses are { from, to|null, byName, reason }.
 export function pauseAt(pauses, ts = Date.now()) {
@@ -158,22 +161,24 @@ export function evaluateAgentChange(agentId, change, mandates, opts = {}) {
       reason: `Agents were paused by ${pause.byName || 'a teammate'}${pause.reason ? ` (${pause.reason})` : ''}`,
     };
   }
-  const mine = mandates.filter((m) => m.agentId === agentId);
-  if (mine.length === 0) {
-    return { verdict: VERDICT.UNMANDATED, mandate: null, reason: 'No human has granted this agent a mandate here' };
-  }
-  let best = null;
-  for (const m of mine) {
+  const ts = change.ts ?? Date.now();
+  let best = null; // the mandate in force that came closest
+  let lapsed = null; // why a mandate that would have covered this change did not count
+  for (const m of mandates.filter((x) => x.agentId === agentId)) {
     const res = covers(m, change, opts);
     if (res.ok) return { verdict: VERDICT.MANDATED, mandate: m, reason: 'Covered by a mandate' };
-    // Prefer explaining the mandate that came closest (same issue/project scope).
-    if (!best || (m.issueKey && same(m.issueKey, change.issueKey))) best = { m, reason: res.reason };
+    if (inForceAt(m, ts) && !isSpent(m)) {
+      // Prefer explaining the mandate that came closest (same issue/project scope).
+      if (!best || (m.issueKey && same(m.issueKey, change.issueKey))) best = { m, reason: res.reason };
+    } else if (!lapsed && covers({ ...m, createdAt: null, revokedAt: null, expiresAt: null }, change).ok) {
+      lapsed = res.reason;
+    }
   }
-  return {
-    verdict: VERDICT.OUT_OF_SCOPE,
-    mandate: best?.m || null,
-    reason: best ? `This agent has a mandate, but ${best.reason.replace(/^mandate /, 'it ')}` : 'Outside every mandate',
-  };
+  if (best) {
+    return { verdict: VERDICT.OUT_OF_SCOPE, mandate: best.m, reason: `This agent has a mandate, but ${best.reason.replace(/^mandate /, 'it ')}` };
+  }
+  // A mandate that was revoked, expired, used up or not yet signed is no mandate at all.
+  return { verdict: VERDICT.UNMANDATED, mandate: null, reason: lapsed ? `Its ${lapsed}` : 'No human has granted this agent a mandate here' };
 }
 
 // ---------- gateway matching ----------

@@ -101,7 +101,7 @@ export function reportStorageFormat(report, baseUrl) {
       (i) =>
         `<tr><td><a href="${esc(browseUrl(baseUrl, i.key))}">${esc(i.key)}</a></td><td>${esc(i.summary)}</td><td>${esc(
           i.status,
-        )}</td><td>${i.agentChanges}</td><td>${esc(i.signers.join(', ') || '—')}</td><td>${
+        )}</td><td>${i.agentChanges}</td><td>${esc(i.signers.join(', ') || '—')}${i.reviewers.map((r) => `<br />${esc(r)}`).join('')}</td><td>${
           i.openFindings
             ? `<strong>${i.openFindings} without authorization</strong>`
             : i.agentChanges
@@ -137,9 +137,9 @@ export function reportStorageFormat(report, baseUrl) {
 <tr><th>Work items</th><td>${t.workItems}</td></tr>
 <tr><th>Changes</th><td>${t.changes}</td></tr>
 <tr><th>Agent changes</th><td>${t.agentChanges}</td></tr>
-<tr><th>Authorized by a human</th><td>${t.authorized}</td></tr>
-<tr><th>Without authorization</th><td>${t.open}</td></tr>
-<tr><th>Countersign coverage</th><td>${t.coverage}%</td></tr>
+<tr><th>Authorized by a person beforehand</th><td>${t.authorized}</td></tr>
+<tr><th>Signed or reverted by a person afterwards</th><td>${t.reviewed}</td></tr>
+<tr><th>No human decision yet</th><td>${t.open}</td></tr>
 </tbody></table>
 <h2>Work items</h2>
 <table><thead><tr><th>Key</th><th>Summary</th><th>Status</th><th>Agent changes</th><th>Countersigned by</th><th>Provenance</th></tr></thead><tbody>${rows}</tbody></table>

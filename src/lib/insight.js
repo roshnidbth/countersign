@@ -132,7 +132,15 @@ export function suggestMandates({ projectKey, requests = [], mandates = [], revi
   const active = mandates.filter((m) => m.state === 'active');
   const out = [];
   for (const g of groups.values()) {
-    const latest = [...g.list].sort((a, b) => b.decidedAt - a.decidedAt);
+    // Taking a mandate back starts the count again: never suggest what someone just revoked.
+    const takenBack = Math.max(
+      0,
+      ...mandates
+        .filter((m) => m.revokedAt && !m.maxUses && m.agentId === g.agent.agentId)
+        .filter((m) => covers(m, { projectKey, capability: g.action, field: g.action === 'edit' ? g.value : null, to: g.value, ts: m.createdAt }).ok)
+        .map((m) => m.revokedAt),
+    );
+    const latest = g.list.filter((r) => r.decidedAt > takenBack).sort((a, b) => b.decidedAt - a.decidedAt);
     const stop = latest.findIndex((r) => r.status === 'denied');
     const run = stop === -1 ? latest : latest.slice(0, stop);
     if (run.length < min) continue;
