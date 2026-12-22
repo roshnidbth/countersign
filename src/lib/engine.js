@@ -7,12 +7,14 @@ export const VERDICT = {
   HUMAN: 'human',
   COUNTERSIGNED: 'countersigned', // executed by Countersign's gateway under a mandate
   MANDATED: 'mandated', // an agent acted directly, and a human mandate covered it
+  SUPERVISED: 'supervised', // a built-in agent acted while a person was working with it in a chat
   OUT_OF_SCOPE: 'out-of-scope', // the agent had a mandate, but not for this
   UNMANDATED: 'unmandated', // no human authorized this agent change
   SYSTEM: 'system',
 };
 
 export const NEEDS_REVIEW = new Set([VERDICT.UNMANDATED, VERDICT.OUT_OF_SCOPE]);
+export const AUTHORIZED = new Set([VERDICT.COUNTERSIGNED, VERDICT.MANDATED, VERDICT.SUPERVISED]);
 
 // ---------- identities ----------
 
@@ -274,6 +276,41 @@ export function commentEntries(issue, comments, ctx) {
   return out;
 }
 
+const BUILT_IN_NAMES = { rovo_chat: 'Rovo', rovo: 'Rovo', rovo_dev: 'Rovo Dev' };
+
+export function builtInAgentName(type) {
+  const t = String(type || '').toLowerCase();
+  if (BUILT_IN_NAMES[t]) return BUILT_IN_NAMES[t];
+  return t
+    .split(/[_\s]+/)
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(' ') || 'Built-in agent';
+}
+
+const ATTRIBUTION_WINDOW = 3000;
+
+// Jira marks changes its built-in agents made with a person's login. Re-attribute those entries to the agent.
+export function applyAttributions(entries, byIssue) {
+  for (const e of entries) {
+    if (e.actor.type !== 'human') continue;
+    const field = e.capability === 'create' ? 'created' : e.fieldId || e.field;
+    const a = (byIssue?.get(e.issueKey) || []).find((x) => same(x.fieldId, field) && Math.abs(x.ts - e.ts) <= ATTRIBUTION_WINDOW);
+    if (!a) continue;
+    const operator = { id: a.operatorId || e.actor.id, name: a.operatorName || e.actor.name };
+    e.attribution = { ...a, operatorId: operator.id, operatorName: operator.name };
+    e.actor = {
+      id: `builtin:${String(a.agentType).toLowerCase()}:${operator.id}`,
+      name: a.agentName || builtInAgentName(a.agentType),
+      type: 'agent',
+      kind: 'assistant',
+      via: 'jira',
+      delegateName: operator.name,
+    };
+  }
+  return entries;
+}
+
 // Assigns a verdict to every entry. Mutates and returns entries, newest first.
 export function judge(entries, { mandates = [], gateway = [], reviews = [] } = {}) {
   const used = new Set();
@@ -288,7 +325,7 @@ export function judge(entries, { mandates = [], gateway = [], reviews = [] } = {
     }
     if (e.actor.type === 'human') {
       e.verdict = VERDICT.HUMAN;
-      e.reason = `${e.actor.name} made this change themselves`;
+      e.reason = `Made with ${e.actor.name}'s account`;
       continue;
     }
     if (e.actor.type === 'countersign') {
@@ -331,6 +368,12 @@ export function judge(entries, { mandates = [], gateway = [], reviews = [] } = {
       e.reason = 'Countersign housekeeping';
       continue;
     }
+    // A built-in agent that a person was working with in a chat: the person was in the loop.
+    if (e.attribution && e.attribution.mode === 'INTERACTIVE') {
+      e.verdict = VERDICT.SUPERVISED;
+      e.reason = `Made in a chat with ${e.attribution.operatorName}`;
+      continue;
+    }
     // Agent, automation or app acting directly in Jira.
     const res = evaluateAgentChange(e.actor.id, e, mandates);
     e.verdict = res.verdict;
@@ -346,7 +389,7 @@ export function needsReview(e) {
 
 // Aggregates verdicts for dashboards.
 export function summarize(entries, { days = 14, now = Date.now() } = {}) {
-  const counts = { human: 0, countersigned: 0, mandated: 0, 'out-of-scope': 0, unmandated: 0, system: 0 };
+  const counts = { human: 0, countersigned: 0, mandated: 0, supervised: 0, 'out-of-scope': 0, unmandated: 0, system: 0 };
   const agents = new Map();
   let needs = 0;
   let reviewed = 0;
@@ -369,15 +412,15 @@ export function summarize(entries, { days = 14, now = Date.now() } = {}) {
         issues: new Set(),
       };
       a.total++;
-      if (e.verdict === VERDICT.COUNTERSIGNED || e.verdict === VERDICT.MANDATED) a.authorized++;
+      if (AUTHORIZED.has(e.verdict)) a.authorized++;
       else a.unauthorized++;
       a.lastSeen = Math.max(a.lastSeen, e.ts);
       a.issues.add(e.issueKey);
       agents.set(key, a);
     }
   }
-  const agentChanges = counts.countersigned + counts.mandated + counts['out-of-scope'] + counts.unmandated;
-  const authorized = counts.countersigned + counts.mandated;
+  const authorized = counts.countersigned + counts.mandated + counts.supervised;
+  const agentChanges = authorized + counts['out-of-scope'] + counts.unmandated;
   const coverage = agentChanges ? Math.round((authorized / agentChanges) * 100) : 100;
 
   // Daily series for the last `days` days.
@@ -392,7 +435,7 @@ export function summarize(entries, { days = 14, now = Date.now() } = {}) {
     const idx = Math.floor((e.ts - start.getTime()) / DAY);
     if (idx < 0 || idx >= days) continue;
     if (e.verdict === VERDICT.HUMAN) series[idx].human++;
-    else if (e.verdict === VERDICT.COUNTERSIGNED || e.verdict === VERDICT.MANDATED) series[idx].authorized++;
+    else if (AUTHORIZED.has(e.verdict)) series[idx].authorized++;
     else if (e.verdict === VERDICT.UNMANDATED || e.verdict === VERDICT.OUT_OF_SCOPE) series[idx].unauthorized++;
   }
 
@@ -418,7 +461,7 @@ export function narrate(issueKey, entries) {
   const lines = [];
   const humans = new Set(entries.filter((e) => e.verdict === VERDICT.HUMAN).map((e) => e.actor.name));
   lines.push(
-    `${issueKey}: ${entries.length} change(s). ${agentEntries.length} by agents, ${entries.length - agentEntries.length} by people (${[...humans].join(', ') || 'none'}).`,
+    `${issueKey}: ${entries.length} change(s). ${agentEntries.length} by agents, ${entries.length - agentEntries.length} from people's accounts (${[...humans].join(', ') || 'none'}). An agent that uses a person's login without Jira labeling it would appear as that person.`,
   );
   for (const e of agentEntries.slice(0, 12)) {
     const when = new Date(e.ts).toISOString().replace('T', ' ').slice(0, 16);
@@ -427,6 +470,8 @@ export function narrate(issueKey, entries) {
       who = e.gateway?.approvedByName
         ? `countersigned by ${e.gateway.approvedByName}`
         : `under ${e.mandate?.grantedByName || 'a teammate'}'s mandate`;
+    } else if (e.verdict === VERDICT.SUPERVISED) {
+      who = `in a chat with ${e.attribution?.operatorName || 'a person'}`;
     } else if (e.verdict === VERDICT.MANDATED) {
       who = `under ${e.mandate?.grantedByName || 'a teammate'}'s mandate`;
     } else {

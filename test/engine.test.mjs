@@ -10,6 +10,7 @@ import {
   summarize,
   narrate,
   delegateAgentId,
+  applyAttributions,
   toTs,
   VERDICT,
 } from '../src/lib/engine.js';
@@ -121,6 +122,26 @@ test('judge attributes gateway executions, bypasses and direct automation change
   assert.equal(s.coverage, 33);
   assert.ok(s.agents.find((a) => a.name === 'Automation for Jira'));
   const story = narrate('PAY-7', judged);
+  assert.match(story, /from people's accounts/);
   assert.match(story, /NO human authorization/);
   assert.match(story, /Bob's mandate/);
+});
+
+test('credits built-in agents that Jira labels, and only waives review when a person was in the chat', () => {
+  const histories = [
+    history('r1', human, 1, [{ field: 'status', fieldId: 'status', fromString: 'To Do', toString: 'Done' }]),
+    history('r2', human, 2, [{ field: 'priority', fieldId: 'priority', fromString: 'Low', toString: 'High' }]),
+    history('r3', human, 3, [{ field: 'summary', fieldId: 'summary', fromString: 'a', toString: 'b' }]),
+  ];
+  const entries = entriesFromHistories(issue, histories, ctx);
+  const label = (fieldId, minutes, mode) => ({ fieldId, ts: T0 + minutes * 60000, agentType: 'rovo_chat', mode, operatorId: 'u-alice', operatorName: 'Alice' });
+  applyAttributions(entries, new Map([['PAY-7', [label('status', 1, 'INTERACTIVE'), label('priority', 2, 'AUTONOMOUS')]]]));
+  const byId = Object.fromEntries(judge(entries, {}).map((e) => [e.id, e]));
+  assert.equal(byId['r1-0'].actor.name, 'Rovo');
+  assert.equal(byId['r1-0'].verdict, VERDICT.SUPERVISED);
+  assert.equal(byId['r2-0'].verdict, VERDICT.UNMANDATED, 'autonomous built-in agents still need a mandate');
+  assert.equal(byId['r3-0'].verdict, VERDICT.HUMAN, 'unlabeled changes stay with the person');
+  const s = summarize(Object.values(byId), { now: T0 + 3600000, days: 2 });
+  assert.equal(s.authorized, 1);
+  assert.equal(s.needsReview, 1);
 });

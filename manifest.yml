@@ -303,7 +303,7 @@ app:
       required: false
   rovo:
     tag: csign
-    description: Every AI agent change in Jira, traced to the human who authorized it.
+    description: Human sign-off and a chain of custody for AI agent changes in Jira.
     keywords:
       - agents
       - audit

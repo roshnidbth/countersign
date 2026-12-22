@@ -66,7 +66,7 @@ export function Console({ boot, initialProject, adminMode }) {
         <Logo />
         <div>
           <h1 className="cs-title">Countersign</h1>
-          <p className="cs-tagline">Every agent change in Jira, traced to the human who pressed go.</p>
+          <p className="cs-tagline">Agents ask, people sign, and Jira shows who pressed go.</p>
         </div>
         <div className="cs-header-right">
           {initialProject ? (
@@ -114,10 +114,12 @@ export function Console({ boot, initialProject, adminMode }) {
 // ---------- overview ----------
 
 function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
+  const [showDemo, setShowDemo] = useState(false);
   if (!o) return <Spinner label="Reading the last 30 days of changes" />;
   const s = o.summary;
-  // Offer the guided demo until the project has real agent activity to look at.
-  const noAgents = s.agentChanges < 5;
+  // Offer the guided demo until the project has agent activity to look at (or the demo already ran here).
+  const demoRan = [...s.agents.map((a) => a.name), ...o.pending.map((r) => r.agentName)].some((n) => /\(demo\)/.test(n || ''));
+  const noAgents = showDemo || (s.agentChanges < 5 && !demoRan);
   return (
     <div className="cs-stack">
       <Card className="cs-hero">
@@ -126,7 +128,7 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
           <h2>
             {s.agentChanges
               ? `${s.authorized} of ${s.agentChanges} agent changes in ${projectKey} trace back to a person`
-              : `No agent has changed ${projectKey} in the last 30 days`}
+              : `No agent changes recorded in ${projectKey} in the last 30 days`}
           </h2>
           <p>
             {s.needsReview
@@ -159,11 +161,18 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
         </div>
       </Card>
 
-      {noAgents ? <DemoCard projectKey={projectKey} boot={boot} onDone={refresh} /> : null}
+      {noAgents ? (
+        <DemoCard
+          projectKey={projectKey}
+          boot={boot}
+          onStart={() => setShowDemo(true)}
+          onDone={refresh}
+        />
+      ) : null}
 
       <div className="cs-grid kpis">
         <Kpi label="Agent changes" value={s.agentChanges} hint={`${s.total} changes in total`} />
-        <Kpi label="Authorized by a person" value={s.authorized} tone="good" hint={`${s.counts.countersigned} countersigned · ${s.counts.mandated} mandated`} />
+        <Kpi label="Authorized by a person" value={s.authorized} tone="good" hint={`${s.counts.countersigned} countersigned · ${s.counts.mandated} mandated${s.counts.supervised ? ` · ${s.counts.supervised} in a chat` : ''}`} />
         <Kpi label="No human sign-off" value={s.needsReview} tone={s.needsReview ? 'bad' : ''} hint={`${s.reviewed} already reviewed`} />
         <Kpi label="Awaiting countersign" value={o.pending.length} tone={o.pending.length ? 'purple' : ''} hint="agents asked first" />
         <Kpi label="Active mandates" value={o.activeMandates} hint="human signatures in force" />
@@ -274,12 +283,13 @@ const STEP_LABEL = {
   human: 'A person makes an ordinary change',
 };
 
-function DemoCard({ projectKey, boot, onDone }) {
+function DemoCard({ projectKey, boot, onStart, onDone }) {
   const toast = useToast();
   const [running, setRunning] = useState(false);
   const [done, setDone] = useState([]);
   const [log, setLog] = useState([]);
   const run = async () => {
+    onStart?.();
     setRunning(true);
     setDone([]);
     let state = { projectKey, log: [] };
@@ -678,16 +688,16 @@ function Releases({ projectKey }) {
                             </div>
                           ))}
                         </>
-                      ) : i.agentChanges && i.reviewed && !i.signers.length ? (
+                      ) : i.agentChanges && i.signed < i.agentChanges ? (
                         <Lozenge tone="info" icon="eye">
-                          Reviewed by a person
+                          Accounted for
                         </Lozenge>
                       ) : i.agentChanges ? (
                         <Lozenge tone="ok" icon="check">
                           All countersigned
                         </Lozenge>
                       ) : (
-                        <Lozenge>People only</Lozenge>
+                        <Lozenge>No agent changes</Lozenge>
                       )}
                     </td>
                   </tr>
@@ -756,7 +766,7 @@ function Connect({ boot, projectKey }) {
           <div className="cs-row">
             <Icon name="plug" size={20} color="var(--cs-ink-purple)" />
             <h3 style={{ margin: 0 }}>Any MCP client</h3>
-            <Lozenge tone="purple">Claude, Cursor, Copilot…</Lozenge>
+            <Lozenge tone="purple">Coding agents and IDEs</Lozenge>
           </div>
           <p className="cs-sub cs-mt-s">Countersign is an MCP server. Coding agents check for a mandate, act through Countersign, or ask the accountable person, all from your IDE.</p>
           <div className="cs-label cs-mt-s">Endpoint</div>
@@ -768,6 +778,19 @@ function Connect({ boot, projectKey }) {
           </div>
         </Card>
       </div>
+      <Card>
+        <h3>The protocol your agents follow</h3>
+        <p className="cs-sub">Ships as the open countersign-protocol skill (SKILL.md), so third-party agents behave the same way Rovo does.</p>
+        <ol className="cs-steps cs-mt">
+          <li>
+            <span className="cs-kbd">cs-check</span>: is there a human mandate for this change?
+          </li>
+          <li>
+            <span className="cs-kbd">cs-perform</span>: if yes, Countersign makes the change and records who authorized it. If no, it routes a request to the accountable person (goal owner from Teamwork Graph, assignee or project lead).
+          </li>
+          <li>Never work around a pending countersign. Wait for a person.</li>
+        </ol>
+      </Card>
       <Card>
         <h3>Connect a coding agent in three steps</h3>
         <ol className="cs-steps cs-mt">
@@ -793,19 +816,6 @@ function Connect({ boot, projectKey }) {
           <li>
             <b>Sign in.</b> Your client opens an Atlassian consent screen; pick this site. From then on the agent acts as itself, operated by you, and every change it makes shows who countersigned it.
           </li>
-        </ol>
-      </Card>
-      <Card>
-        <h3>The protocol your agents follow</h3>
-        <p className="cs-sub">Ships as the open countersign-protocol skill (SKILL.md), so third-party agents behave the same way Rovo does.</p>
-        <ol className="cs-steps cs-mt">
-          <li>
-            <span className="cs-kbd">cs-check</span>: is there a human mandate for this change?
-          </li>
-          <li>
-            <span className="cs-kbd">cs-perform</span>: if yes, Countersign makes the change and records who authorized it. If no, it routes a request to the accountable person (goal owner from Teamwork Graph, assignee or project lead).
-          </li>
-          <li>Never work around a pending countersign. Wait for a person.</li>
         </ol>
       </Card>
     </div>

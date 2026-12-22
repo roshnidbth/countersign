@@ -34,10 +34,10 @@ function statusOf(data) {
         : `All ${s.agentChanges} agent changes ${reviewedOnly ? 'are accounted for' : 'trace back to a person'}`,
       sub: reviewedOnly
         ? `${s.authorized} authorized in advance, ${s.agentChanges - s.authorized} reviewed afterwards.`
-        : 'Every agent action here was countersigned or mandated.',
+        : 'Countersigned, mandated, or made with a person in the chat.',
     };
   }
-  return { tone: 'idle', icon: 'person', title: 'Only people have changed this work item', sub: 'No agent activity yet.' };
+  return { tone: 'idle', icon: 'person', title: 'No agent changes recorded here', sub: 'Agents that ask through Countersign, automations and built-in agents show up here.' };
 }
 
 // Narrow view in the issue sidebar (jira:issueContext).
@@ -48,6 +48,7 @@ export function IssueGlance({ issueKey }) {
   const data = res.data;
   const st = statusOf(data);
   const agentEntries = data.entries.filter((e) => e.actor.type === 'agent');
+  const activeMandates = data.mandates.filter((m) => m.state === 'active').length;
   const openChain = () => {
     const modal = new Modal({
       resource: 'app',
@@ -74,14 +75,16 @@ export function IssueGlance({ issueKey }) {
           <div className="cs-section-title">Latest agent activity</div>
           {agentEntries.slice(0, 4).map((e) => {
             const d = describeChange(e);
-            const ok = e.verdict === 'countersigned' || e.verdict === 'mandated';
+            const ok = ['countersigned', 'mandated', 'supervised'].includes(e.verdict);
             return (
               <div className="cs-mini" key={e.id}>
                 <Icon name={ok ? 'check' : 'alert'} size={18} color={ok ? 'var(--cs-ok-icon)' : e.review ? 'var(--cs-subtlest)' : 'var(--cs-bad-icon)'} />
                 <div>
                   <b>{e.actor.name}</b> {d.verb} {d.detail ? <span className="cs-muted">{d.detail}</span> : null}
                   <div className="cs-faint">
-                    {ok
+                    {e.verdict === 'supervised'
+                      ? `in a chat with ${e.attribution?.operatorName || 'a person'}`
+                      : ok
                       ? `by ${e.gateway?.approvedByName || e.mandate?.grantedByName || 'a teammate'}’s sign-off`
                       : e.review
                         ? `${e.review.decision} by ${e.review.byName}`
@@ -94,9 +97,9 @@ export function IssueGlance({ issueKey }) {
           })}
         </div>
       ) : null}
-      {data.mandates.filter((m) => m.state === 'active').length ? (
+      {activeMandates ? (
         <div className="cs-faint">
-          <Icon name="shield" size={12} /> {data.mandates.filter((m) => m.state === 'active').length} active mandate(s) cover this work item
+          <Icon name="shield" size={12} /> {activeMandates} active mandate{activeMandates === 1 ? ' covers' : 's cover'} this work item
         </div>
       ) : null}
       <div className="cs-row">

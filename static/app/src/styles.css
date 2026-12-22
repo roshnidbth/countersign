@@ -249,6 +249,7 @@ a:hover { text-decoration: underline; }
 .cs-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cs-divider { height: 1px; background: var(--cs-border); margin: 12px 0; }
 .cs-steps { list-style: none; padding: 0; margin: 0; counter-reset: s; }
+ol.cs-steps.cs-mt { margin-top: 16px; }
 .cs-steps li { counter-increment: s; position: relative; padding: 0 0 14px 36px; }
 .cs-steps li::before {
   content: counter(s); position: absolute; left: 0; top: -2px; width: 24px; height: 24px; border-radius: 50%; background: var(--cs-purple-bg);

@@ -106,6 +106,19 @@ function Chain({ e, onChanged, compact }) {
       </div>
     );
   }
+  if (e.verdict === 'supervised') {
+    return (
+      <div className="chain">
+        <div className="cs-row">
+          <VerdictLozenge verdict="supervised" />
+          <span>
+            Made in a chat with <b>{e.attribution?.operatorName || 'a person'}</b>
+          </span>
+        </div>
+        {!compact ? <div className="cs-mt-s cs-faint">From Jira’s own record of built-in agents. No Countersign signature.</div> : null}
+      </div>
+    );
+  }
   if (e.verdict === 'mandated') {
     const m = e.mandate || {};
     return (

@@ -146,7 +146,8 @@ export async function csProvenance(payload, context) {
   try {
     const issueKey = issueKeyFrom(payload);
     if (!issueKey || !isIssueKey(issueKey)) return { status: 'error', message: 'Give a work item key such as PROJ-123' };
-    const ledger = await asCallerOrApp((who) => issueLedger(issueKey, { who }));
+    const { cloudId } = callerOf(payload, context);
+    const ledger = await asCallerOrApp((who) => issueLedger(issueKey, { who, cloudId }));
     const s = ledger.summary;
     return {
       issueKey,
@@ -171,7 +172,8 @@ export async function csFindings(payload, context) {
     const projectKey = projectKeyFrom(payload);
     if (!projectKey) return { status: 'error', message: 'Which project? Give a project key such as PROJ' };
     const days = Math.min(90, Math.max(1, Number(payload?.days) || 7));
-    const ledger = await asCallerOrApp((who) => projectLedger(projectKey, { days, max: 100, who }));
+    const { cloudId } = callerOf(payload, context);
+    const ledger = await asCallerOrApp((who) => projectLedger(projectKey, { days, max: 100, who, cloudId }));
     const queue = reviewQueue(ledger.entries);
     return {
       projectKey,
@@ -205,7 +207,7 @@ export async function csRelease(payload, context) {
       releases.find((v) => wanted && v.name.toLowerCase().includes(wanted.toLowerCase())) ||
       releases.find((v) => !v.released) ||
       releases[0];
-    const report = await releaseReport(projectKey, version.id);
+    const report = await releaseReport(projectKey, version.id, callerOf(payload, context).cloudId);
     return {
       release: version.name,
       readyToShip: report.ready,

@@ -7,10 +7,12 @@ import {
   entriesFromHistories,
   creationEntry,
   commentEntries,
+  applyAttributions,
   judge,
   summarize,
   needsReview,
 } from './engine.js';
+import { agentAttributions } from './attribution.js';
 import { DAY } from './util.js';
 
 export function normalizeIssue(raw) {
@@ -52,14 +54,15 @@ export async function loadRecords(projectKey, issueKey) {
   return { mandates, gateway, reviews };
 }
 
-export async function issueLedger(issueKey, { who = 'user', includeComments = true } = {}) {
+export async function issueLedger(issueKey, { who = 'user', includeComments = true, cloudId = null } = {}) {
   const raw = await getIssue(issueKey, who);
   const issue = normalizeIssue(raw);
   const ctx = await context();
-  const [histories, comments, records] = await Promise.all([
+  const [histories, comments, records, attributions] = await Promise.all([
     getChangelog(issue.key, who),
     includeComments ? getComments(issue.key, who).catch(() => []) : [],
     loadRecords(issue.projectKey, issue.key),
+    agentAttributions(cloudId, [issue.key], who),
   ]);
   const entries = [
     creationEntry(issue, ctx),
@@ -67,10 +70,11 @@ export async function issueLedger(issueKey, { who = 'user', includeComments = tr
     ...commentEntries(issue, comments, ctx),
     ...gatewayComments(issue, records.gateway),
   ].filter(Boolean);
-  const judged = judge(entries, records);
+  const judged = judge(applyAttributions(entries, attributions.byIssue), records);
   return {
     issue,
     entries: judged,
+    seesBuiltInAgents: attributions.available,
     summary: summarize(judged),
     mandates: records.mandates.filter((m) => !m.issueKey || m.issueKey === issue.key),
   };
@@ -98,14 +102,15 @@ function gatewayComments(issue, gateway) {
 }
 
 // Ledger for every work item updated in the last `days` days (default 30).
-export async function projectLedger(projectKey, { days = 30, max = 100, jql, who = 'user' } = {}) {
+export async function projectLedger(projectKey, { days = 30, max = 100, jql, who = 'user', cloudId = null } = {}) {
   const query = jql || `project = "${projectKey}" AND updated >= -${days}d ORDER BY updated DESC`;
   const rawIssues = await searchIssues(query, { who, max });
   const issues = rawIssues.map(normalizeIssue);
   const ctx = await context();
-  const [logs, records] = await Promise.all([
+  const [logs, records, attributions] = await Promise.all([
     bulkChangelogs(issues.map((i) => i.id), who),
     loadRecords(projectKey),
+    agentAttributions(cloudId, issues.map((i) => i.key), who),
   ]);
   const since = jql ? 0 : Date.now() - days * DAY;
   const entries = [];
@@ -118,8 +123,8 @@ export async function projectLedger(projectKey, { days = 30, max = 100, jql, who
       if (e.ts >= since) entries.push(e);
     }
   }
-  const judged = judge(entries, records);
-  return { issues, entries: judged, summary: summarize(judged), records };
+  const judged = judge(applyAttributions(entries, attributions.byIssue), records);
+  return { issues, entries: judged, summary: summarize(judged), records, seesBuiltInAgents: attributions.available };
 }
 
 export function reviewQueue(entries) {

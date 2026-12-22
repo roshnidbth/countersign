@@ -115,6 +115,16 @@ export async function listProjects(who = 'user') {
   }));
 }
 
+// Projects the current user viewed most recently (most recent first).
+export async function recentProjects() {
+  try {
+    const res = await jira('user', route`/rest/api/3/project/recent?maxResults=10`);
+    return (res || []).map((p) => p.key);
+  } catch {
+    return [];
+  }
+}
+
 export async function getProject(projectKey, who = 'app') {
   return jira(who, route`/rest/api/3/project/${projectKey}?expand=lead`);
 }

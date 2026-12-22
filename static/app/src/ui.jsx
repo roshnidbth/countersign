@@ -83,7 +83,7 @@ export function VerdictLozenge({ verdict }) {
 }
 
 export function Avatar({ name, src, kind, size = 28, small }) {
-  const isAgent = ['automation', 'app', 'service', 'delegate', 'agent', 'countersign'].includes(kind);
+  const isAgent = ['automation', 'app', 'service', 'delegate', 'assistant', 'agent', 'countersign'].includes(kind);
   const style = { background: isAgent ? '#44546F' : colorFor(name), width: small ? 20 : size, height: small ? 20 : size };
   if (src && !isAgent) {
     return (

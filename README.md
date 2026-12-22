@@ -1,54 +1,56 @@
 # Countersign: who pressed go?
 
-**Every AI agent change in Jira, traced to the human who authorized it.**
+**Agents ask, people sign, and Jira shows who pressed go.**
 
-Teams now let Rovo agents, automation rules, apps and coding agents (Claude Code, Cursor, Copilot) change their Jira work.
-When something ships, nobody can answer a simple question: *which of these changes did a person decide, and which did an agent do on its own?*
-Agent changes either look like the person who ran the agent, or show up as an anonymous bot account. So teams either block agents, or let them run unchecked.
+AI agents, automation rules and apps now change Jira work: they move items, raise priorities, close tickets. Jira shows *what* changed, and often *which* bot did it. It doesn't show *who allowed it*. So when something ships, nobody can answer a simple question: *who pressed go?*
 
-Countersign is a Forge app that makes agent work accountable without slowing it down:
+Countersign is a Forge app that gives agents their own accountable way to change Jira. Agents ask before they act, people sign off, and every change made through Countersign carries that signature. It also watches automation rules, apps and built-in agents that act without asking.
 
 | | |
 |---|---|
-| **Mandates** | People sign scoped, expiring permissions for agents: *which agent, which actions, where, until when, and why* (linked to the decision). Agents can never grant themselves one. |
-| **Gateway** | Agents act through Countersign tools (Rovo actions and an MCP server). With a mandate, Countersign makes the change and records who authorized it. Without one, it asks the accountable person and the agent waits. |
-| **Countersign requests** | The approver is picked from the Teamwork Graph (owner of the goal the work item contributes to), then the assignee, then the project lead. They decide in one click in the Jira issue view: once, for this work item, or project-wide. |
-| **Chain of custody** | Every change on every work item is labeled: made by a person, countersigned, mandated, out of scope, or made by an agent nobody authorized. Works on history from before Countersign was installed. |
-| **Live watch** | Automation rules and apps acting without a mandate are flagged on the work item the moment it happens. People countersign after the fact or revert in one click. |
-| **Release check** | Before you ship a fix version: does every agent change in it trace back to a human decision? Publish the provenance report to Confluence. |
+| **Mandates** | People sign scoped, expiring permissions for agents: *which agent, which actions, where, until when, and why*. Agents can never grant themselves one. |
+| **Gateway** | Agents act through Countersign tools (a Rovo agent and an MCP server). With a mandate, Countersign makes the change as itself and records who authorized it. Without one, nothing changes and the accountable person is asked. |
+| **Requests** | The approver is the owner of the goal the work item contributes to (Teamwork Graph), then the assignee, then the project lead. They decide in one click on the work item: once, for this item, or project-wide. |
+| **Chain of custody** | A timeline on every work item: changes from people's accounts, and agent changes that were countersigned, mandated, made with a person in the chat, out of scope, or authorized by nobody. |
+| **Live watch** | Automation rules, apps and marked service accounts that act without a mandate are flagged on the work item within seconds. People countersign after the fact, or revert in one click. |
+| **Release check** | Before shipping a fix version: does every recorded agent change trace back to a human decision? Publish the report to Confluence. |
+
+## What Countersign can and can't see
+
+- **Sees and attributes:** agents acting through Countersign (Rovo or any MCP client), Jira automation rules, Forge and Connect apps, accounts an admin marks as bots, and built-in agents such as Rovo chat, using the agent label Jira itself records.
+- **Can't see:** an outside agent that uses a person's own login without Jira labeling it. It looks like that person. Routing agents through Countersign closes that gap.
 
 ## Built on
 
-- **Forge** (Runs on Atlassian eligible): Custom UI in `jira:issueContext`, `jira:issuePanel`, `jira:projectPage`, `jira:globalPage`, `jira:adminPage`; product `trigger` on issue created/updated; Forge KVS storage.
-- **Rovo**: `rovo:agent` (Countersign agent) with 7 `action` modules, a `rovo:skill` (`countersign-protocol`).
-- **MCP**: the same actions exposed as tools through `rovo:mcp`, so any MCP client (Claude Code, Cursor, Copilot) can check, act or ask. The open `skills/countersign-protocol/SKILL.md` teaches third-party agents the protocol.
-- **Teamwork Graph API**: curated query `jiraWorkItemGoals` to route requests to the owner of the goal a work item contributes to.
-- **Jira** REST API (changelog, bulk changelog, transitions, comments, notifications) and **Confluence** REST API v2 (report pages).
+- **Forge** (eligible for Runs on Atlassian): Custom UI in `jira:issueContext`, `jira:issuePanel`, `jira:projectPage`, `jira:globalPage` and `jira:adminPage`; a product `trigger` on issue created/updated; Forge KVS storage. No external servers, no egress.
+- **Rovo**: a `rovo:agent` with 7 `action` modules and a `rovo:skill`.
+- **MCP**: the same actions exposed through `rovo:mcp`, plus an open skill file, [`skills/countersign-protocol/SKILL.md`](skills/countersign-protocol/SKILL.md), that teaches any agent the protocol: check, act under a mandate, or ask.
+- **Teamwork Graph API**: `jiraWorkItemGoals` finds the goal owner who should approve; `atlassianUserInTeams` shows the approver's teams.
+- **Jira** REST API (changelog, bulk changelog, transitions, comments), Atlassian GraphQL (`agentAttribution` for built-in agents) and **Confluence** REST API v2 (reports).
 
 ## Try it (for judges)
 
-1. **Install** with the installation link (Jira; connect Confluence too if you want to publish reports). Accept the scopes.
-2. In Jira, open **Apps → Countersign** (or the **Countersign** tab in any project).
-3. If the project has no agent activity yet, click **Run the demo**. In about 20 seconds it creates four work items in a demo release and lets a demo agent (`release-bot (demo)`) act through the real gateway:
-   - one change is allowed by a mandate it was given (countersigned),
-   - two are blocked and routed to you as countersign requests,
-   - a "rogue" script (clearly labeled, simulated) bypasses Countersign and is flagged.
-4. Open **Inbox** and countersign or decline the requests. Countersign makes the change and records your signature.
-5. Open one of the demo work items: the **Who pressed go?** panel in the right sidebar shows the status and pending requests; **Chain of custody** opens the full timeline.
-6. **Needs a decision**: countersign the rogue change after the fact, or revert it.
-7. **Releases**: pick the demo release. It says *Hold* until every agent change is accounted for. Publish the report to Confluence.
-8. **Rovo**: open Rovo chat, pick the **Countersign** agent and ask *"Who pressed go on <KEY>?"* or *"Move <KEY> to Done"* (it will ask you to countersign).
-9. **MCP (optional)**: Atlassian Administration → Apps → Sites → your site → Connected apps → Countersign → Tools, enable the tools; then `claude mcp add --transport http countersign https://mcp.atlassian.com/forge/f8bede06-38c0-4ce4-a749-6eafd13e9dcc`.
-
-Real automation rules are watched too: create any Jira automation rule that edits a work item, trigger it, and Countersign flags the change.
+1. **Install** with the link in the submission and accept the scopes. To publish reports, also connect Confluence (Atlassian Administration → Connected apps → Countersign).
+2. In Jira, open **Apps → Countersign** and pick any software project. Click **Run the demo**. In about 15 seconds it creates a small release and lets a demo agent act through the real gateway:
+   - one change is allowed by its mandate,
+   - two are blocked and sent to you as requests,
+   - a script that bypasses Countersign (simulated, and labeled so) is flagged.
+3. **Inbox:** countersign or decline the requests. Countersign makes the change and records your signature.
+4. Open a demo work item. In the right sidebar, under **Apps**, expand **Countersign** to see its status, then open **Chain of custody**.
+5. **Needs a decision:** revert the flagged change, or countersign it after the fact.
+6. **Releases:** pick the demo release to see what still needs a human decision, then publish the report to Confluence.
+7. **Rovo:** open Rovo chat, switch to the **Countersign** agent, and ask *"Who pressed go on KEY-1?"* or *"Move KEY-1 to Done"*. Without a mandate it asks you to countersign instead of acting.
+8. **Teamwork Graph routing:** link a work item to a goal (the **Goals** field), then ask the Countersign agent to change it. The request goes to the goal's owner.
+9. **Automation:** turn on any Jira automation rule that edits a work item, trigger it, and watch Countersign flag the change.
+10. **MCP (optional):** Atlassian Administration → Apps → Sites → your site → Connected apps → Countersign → Tools, enable the tools, then connect your MCP client to `https://mcp.atlassian.com/forge/f8bede06-38c0-4ce4-a749-6eafd13e9dcc`.
 
 ## Security model
 
-- Identity always comes from the Forge context, never from LLM inputs.
+- The person behind a request comes from the Forge context, never from the AI's input. The agent's own name is self-reported, so mandates bind to the operator and the name together.
 - Agents can check, act under a mandate, or ask. They cannot grant mandates or approve requests.
 - You can only delegate what you can do yourself, and only approve changes you could make yourself (checked against Jira permissions).
-- Optional four-eyes rule: the person operating an agent cannot countersign that agent's own requests.
-- Every grant, approval, decline, revocation and review is itself recorded (the *Signatures* trail).
+- Optional four-eyes rule: the person operating an agent cannot countersign that agent's requests.
+- Grants, approvals, declines, revocations and reviews are recorded in Countersign's own audit trail.
 
 ## Develop
 
@@ -59,3 +61,5 @@ npm --prefix static/app run build
 npm test
 forge deploy && forge install
 ```
+
+[Privacy policy](PRIVACY.md) · [MIT license](LICENSE)

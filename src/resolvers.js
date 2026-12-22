@@ -3,6 +3,7 @@ import { getSettings, saveSettings, getAppAccount } from './lib/settings.js';
 import {
   myself,
   listProjects,
+  recentProjects,
   hasGlobalAdmin,
   searchUsers,
   myProjectPermissions,
@@ -70,18 +71,26 @@ export function defineResolvers(resolver) {
     'bootstrap',
     safe(async (_p, req) => {
       const me = await whoAmI(req);
-      const [settings, isAdmin, projects, app, baseUrl] = await Promise.all([
+      const [settings, isAdmin, projects, app, baseUrl, recent] = await Promise.all([
         getSettings(),
         hasGlobalAdmin(),
         listProjects('user').catch(() => []),
         getAppAccount(),
         siteBaseUrl(),
+        recentProjects(),
       ]);
+      // Most recently viewed projects first, so the console opens where the user works.
+      const rank = (key) => {
+        const i = recent.indexOf(key);
+        return i === -1 ? 999 : i;
+      };
+      const ordered = [...projects].sort((a, b) => rank(a.key) - rank(b.key) || a.name.localeCompare(b.name));
       return {
         me,
         isAdmin,
         settings,
-        projects,
+        projects: ordered,
+        defaultProject: ordered[0]?.key || null,
         appAccount: app,
         baseUrl,
         mcpEndpoint: mcpEndpoint(),
@@ -92,8 +101,8 @@ export function defineResolvers(resolver) {
 
   resolver.define(
     'issue.ledger',
-    safe(async ({ issueKey }) => {
-      const ledger = await issueLedger(issueKey);
+    safe(async ({ issueKey }, req) => {
+      const ledger = await issueLedger(issueKey, { cloudId: cloudIdOf(req) });
       const pending = (await listRequests(ledger.issue.projectKey, { status: 'pending' })).filter((r) => r.issueKey === ledger.issue.key);
       return {
         ...ledger,
@@ -106,8 +115,8 @@ export function defineResolvers(resolver) {
 
   resolver.define(
     'project.overview',
-    safe(async ({ projectKey, days = 30 }) => {
-      const ledger = await projectLedger(projectKey, { days, max: 100 });
+    safe(async ({ projectKey, days = 30 }, req) => {
+      const ledger = await projectLedger(projectKey, { days, max: 100, cloudId: cloudIdOf(req) });
       const [requests, mandates, audit, findings] = await Promise.all([
         listRequests(projectKey),
         listMandates(projectKey),
@@ -135,8 +144,8 @@ export function defineResolvers(resolver) {
 
   resolver.define(
     'project.ledger',
-    safe(async ({ projectKey, days = 30 }) => {
-      const ledger = await projectLedger(projectKey, { days, max: 100 });
+    safe(async ({ projectKey, days = 30 }, req) => {
+      const ledger = await projectLedger(projectKey, { days, max: 100, cloudId: cloudIdOf(req) });
       return {
         entries: ledger.entries.slice(0, 400).map((e) => ({ ...e, revertable: canRevert(e) })),
         summary: ledger.summary,
@@ -223,12 +232,12 @@ export function defineResolvers(resolver) {
   );
 
   resolver.define('releases.list', safe(async ({ projectKey }) => listReleases(projectKey)));
-  resolver.define('releases.report', safe(async ({ projectKey, versionId }) => releaseReport(projectKey, versionId)));
+  resolver.define('releases.report', safe(async ({ projectKey, versionId }, req) => releaseReport(projectKey, versionId, cloudIdOf(req))));
   resolver.define(
     'releases.publish',
     safe(async ({ projectKey, versionId, spaceId }, req) => {
       const me = await whoAmI(req);
-      return publishReport(projectKey, versionId, spaceId, me);
+      return publishReport(projectKey, versionId, spaceId, me, cloudIdOf(req));
     }),
   );
   resolver.define('confluence.spaces', safe(async () => confluenceSpaces()));
