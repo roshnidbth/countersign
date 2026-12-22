@@ -2,6 +2,8 @@
 
 **Agents ask, people sign, and Jira shows who pressed go.**
 
+[Watch the demo (2:33)](https://youtu.be/-w2LD69b8Vw)
+
 AI agents, automation rules and apps now change Jira work: they move items, raise priorities, close tickets. Jira shows *what* changed, and often *which* bot did it. It doesn't show *who allowed it*. So when something ships, nobody can answer a simple question: *who pressed go?*
 
 Countersign is a Forge app that gives agents their own accountable way to change Jira. Agents ask before they act, people sign off, and every change made through Countersign carries that signature. It also watches automation rules, apps and built-in agents that act without asking.
