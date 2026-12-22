@@ -490,6 +490,34 @@ export function summarize(entries, { days = 14, now = Date.now() } = {}) {
   };
 }
 
+// Who stands behind a project's agent changes, in plain words, most changes first (used by Rovo and MCP replies).
+export function whoPressedGo(entries) {
+  const people = new Map();
+  const note = (person, did, agent) => {
+    if (!person) return;
+    const acts = people.get(person) || new Map();
+    const key = JSON.stringify([did, agent]);
+    people.set(person, acts.set(key, (acts.get(key) || 0) + 1));
+  };
+  for (const e of entries) {
+    if (e.actor.type !== 'agent') continue;
+    const signed = e.verdict === VERDICT.COUNTERSIGNED || e.verdict === VERDICT.MANDATED;
+    if (signed) note(e.gateway?.approvedByName || e.mandate?.grantedByName, 'authorized', e.actor.name);
+    if (e.verdict === VERDICT.SUPERVISED) note(e.attribution?.operatorName, 'was in the chat for', e.actor.name);
+    if (e.review) note(e.review.byName, e.review.decision === 'reverted' ? 'reverted' : 'signed after the fact for', e.actor.name);
+  }
+  const total = (acts) => [...acts.values()].reduce((n, c) => n + c, 0);
+  return [...people]
+    .sort(([, a], [, b]) => total(b) - total(a))
+    .map(([person, acts]) => {
+      const said = [...acts].map(([key, n]) => {
+        const [did, agent] = JSON.parse(key);
+        return `${did} ${n} change${n === 1 ? '' : 's'} by ${agent}`;
+      });
+      return `${person}: ${said.join('; ')}`;
+    });
+}
+
 // A plain-language chain of custody for one work item (used by Rovo and MCP replies).
 // Moves the workflow gate stopped are part of the story too: someone tried, and nothing changed.
 export function narrate(issueKey, entries, stops = []) {

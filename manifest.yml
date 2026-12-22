@@ -243,7 +243,7 @@ modules:
       name: Find unauthorized agent changes
       function: csFindings
       actionVerb: GET
-      description: Lists recent Jira changes in a project that automation rules, apps or AI agents made without a human mandate, with a trust score per agent.
+      description: Shows who pressed go in a Jira project. Lists the people who authorized recent changes by automation rules, apps and AI agents, the changes nobody authorized, what the workflow gate stopped, and a trust score per agent. Read-only.
       inputs:
         projectKey:
           title: Project key

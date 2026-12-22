@@ -2,7 +2,7 @@
 // Identity comes from the Forge context, never from LLM-chosen inputs.
 import { agentCheck, agentPerform, agentRequest, operatorFrom } from './lib/agentapi.js';
 import { issueLedger, projectLedger, reviewQueue } from './lib/ledger.js';
-import { narrate, describeChange } from './lib/engine.js';
+import { narrate, describeChange, whoPressedGo } from './lib/engine.js';
 import { listRequests, getRequest, describeRequest, withState } from './lib/requests.js';
 import { listReleases, releaseReport } from './lib/release.js';
 import { listValues, keys } from './lib/store.js';
@@ -213,6 +213,7 @@ export async function csFindings(payload, context) {
       coverage: ledger.summary.agentChanges
         ? `${ledger.summary.coverage}% of ${ledger.summary.agentChanges} agent change(s) were authorized by a human`
         : 'No agent changes are recorded in this period',
+      pressedGo: whoPressedGo(ledger.entries).slice(0, 10),
       unauthorizedCount: queue.length,
       unauthorized: queue.slice(0, 15).map((e) => ({
         issueKey: e.issueKey,
@@ -222,13 +223,13 @@ export async function csFindings(payload, context) {
         why: e.reason,
       })),
       stoppedAtGateCount: stopped.length,
-      stoppedAtGate: stopped.slice(0, 10).map((s) => ({
+      stoppedAtGate: (await withOutcomes(stopped)).map((s) => ({
         issueKey: s.issueKey,
         when: new Date(s.ts).toISOString(),
         agent: s.actorName,
         tried: `move it from ${s.from} to ${s.to}`,
         why: s.reason,
-        result: 'stopped before anything changed',
+        result: `Stopped before anything changed.${s.outcome ? ` ${s.outcome}.` : ''}`,
       })),
       agents: ledger.summary.agents.slice(0, 8).map((a) => ({ agent: a.name, changes: a.total, authorized: a.authorized, trust: `${a.trust}%` })),
     };

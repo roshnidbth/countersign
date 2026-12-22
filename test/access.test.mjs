@@ -204,6 +204,12 @@ test('an MCP client without a session works, for exactly what that account may s
   assert.equal(release.release, 'Release 1');
   assert.doesNotMatch(JSON.stringify([findings, release]), /OPEN-2|Initech/);
 
+  const [askedAt, asked] = [...disk].find(([k, v]) => k.startsWith('r:') && v.issueKey === 'OPEN-1');
+  const [stopAt, stop] = [...disk].find(([, v]) => v.id === 'S-OPEN-1');
+  disk.set(askedAt, { ...asked, status: 'denied', decidedByName: 'Olga Owner' });
+  disk.set(stopAt, { ...stop, requestId: asked.id });
+  assert.match((await mia('csFindings', { projectKey: 'OPEN' })).stoppedAtGate[0].result, /Olga Owner declined it/, 'so no agent suggests what was just declined');
+
   lookupWorks = false;
   assert.equal((await mia('csPerform', { issueKey: 'OPEN-1', action: 'transition', value: 'Done' })).status, 'error', 'no answer from Jira means no');
 });

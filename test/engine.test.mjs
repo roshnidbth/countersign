@@ -9,6 +9,7 @@ import {
   judge,
   summarize,
   narrate,
+  whoPressedGo,
   delegateAgentId,
   applyAttributions,
   toTs,
@@ -158,6 +159,7 @@ test('judge attributes gateway executions, bypasses and direct automation change
   assert.equal(s.needsReview, 1, 'acknowledged change no longer needs review');
   assert.equal(s.coverage, 33);
   assert.ok(s.agents.find((a) => a.name === 'Automation for Jira'));
+  assert.deepEqual(whoPressedGo(judged), ['Bob: signed after the fact for 1 change by Automation for Jira; authorized 1 change by Claude Code'], 'a change nobody answered for names nobody');
   const story = narrate('PAY-7', judged);
   assert.match(story, /from people's accounts/);
   assert.match(story, /NO human authorization/);
@@ -182,6 +184,7 @@ test('credits built-in agents that Jira labels, and only waives review when a pe
   const byId = Object.fromEntries(judge(entries, {}).map((e) => [e.id, e]));
   assert.equal(byId['r1-0'].actor.name, 'Rovo');
   assert.equal(byId['r1-0'].verdict, VERDICT.SUPERVISED);
+  assert.deepEqual(whoPressedGo(Object.values(byId)), ['Alice: was in the chat for 1 change by Rovo']);
   assert.equal(byId['r2-0'].verdict, VERDICT.UNMANDATED, 'autonomous built-in agents still need a mandate');
   assert.equal(byId['r3-0'].verdict, VERDICT.HUMAN, 'unlabeled changes stay with the person');
   const s = summarize(Object.values(byId), { now: T0 + 3600000, days: 2 });
