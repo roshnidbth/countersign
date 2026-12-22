@@ -3,7 +3,7 @@
 import { agentCheck, agentPerform, agentRequest, operatorFrom } from './lib/agentapi.js';
 import { issueLedger, projectLedger, reviewQueue } from './lib/ledger.js';
 import { narrate, describeChange } from './lib/engine.js';
-import { listRequests, describeRequest } from './lib/requests.js';
+import { listRequests, getRequest, describeRequest } from './lib/requests.js';
 import { listReleases, releaseReport } from './lib/release.js';
 import { listValues, keys } from './lib/store.js';
 import { isIssueKey, projectOf, errorMessage, same } from './lib/util.js';
@@ -144,6 +144,29 @@ export async function csRequest(payload, context) {
   }
 }
 
+// A stopped attempt became a request. Say how that request ended, so nobody suggests what was just declined.
+async function withOutcomes(stops) {
+  const recent = [...stops].sort((a, b) => b.ts - a.ts).slice(0, 8);
+  return Promise.all(
+    recent.map(async (s) => {
+      const r = s.requestId ? await getRequest(s.projectKey, s.requestId).catch(() => null) : null;
+      if (!r) return s;
+      const by = r.decidedByName || 'A person';
+      const outcome =
+        r.status === 'approved'
+          ? `${by} then signed for it`
+          : r.status === 'denied'
+            ? `${by} declined it`
+            : r.status === 'closed'
+              ? `${by} closed the request, because the work item was already there`
+              : r.status === 'pending'
+                ? `It is waiting for ${r.approver?.displayName || 'a project admin'} to decide`
+                : 'Nobody decided on it in time';
+      return { ...s, outcome };
+    }),
+  );
+}
+
 export async function csProvenance(payload, context) {
   logCall('provenance', payload, context);
   try {
@@ -156,7 +179,7 @@ export async function csProvenance(payload, context) {
       issueKey,
       title: ledger.issue.summary,
       status: ledger.issue.status,
-      chainOfCustody: narrate(issueKey, ledger.entries),
+      chainOfCustody: narrate(issueKey, ledger.entries, await withOutcomes(ledger.records.stops)),
       totals: {
         changes: s.total,
         agentChanges: s.agentChanges,
@@ -178,6 +201,7 @@ export async function csFindings(payload, context) {
     const { cloudId } = callerOf(payload, context);
     const ledger = await asCallerOrApp((who) => projectLedger(projectKey, { days, max: 100, who, cloudId }));
     const queue = reviewQueue(ledger.entries);
+    const stopped = ledger.records.stops.filter((s) => s.kind !== 'held' && s.ts >= Date.now() - days * 86400000).sort((a, b) => b.ts - a.ts);
     return {
       projectKey,
       days,
@@ -189,6 +213,15 @@ export async function csFindings(payload, context) {
         agent: e.actor.name,
         change: describeChange(e),
         why: e.reason,
+      })),
+      stoppedAtGateCount: stopped.length,
+      stoppedAtGate: stopped.slice(0, 10).map((s) => ({
+        issueKey: s.issueKey,
+        when: new Date(s.ts).toISOString(),
+        agent: s.actorName,
+        tried: `move it from ${s.from} to ${s.to}`,
+        why: s.reason,
+        result: 'stopped before anything changed',
       })),
       agents: ledger.summary.agents.slice(0, 8).map((a) => ({ agent: a.name, changes: a.total, authorized: a.authorized, trust: `${a.trust}%` })),
     };

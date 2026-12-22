@@ -155,6 +155,12 @@ test('judge attributes gateway executions, bypasses and direct automation change
   assert.match(story, /from people's accounts/);
   assert.match(story, /NO human authorization/);
   assert.match(story, /Bob's mandate/);
+  const stop = { ts: T0 + 3600000, kind: 'stopped', actorName: 'Automation for Jira', from: 'In Progress', to: 'Done', reason: 'No human has granted this agent a mandate here', askedName: 'Bob' };
+  const withStop = narrate('PAY-7', judged, [stop]).split('\n');
+  assert.match(withStop[1], /Automation for Jira tried to move it from In Progress to Done\. The workflow gate stopped it, so nothing changed .* Bob was asked to sign for it\./, 'the newest event comes first');
+  assert.equal(withStop.length, story.split('\n').length + 1);
+  assert.match(narrate('PAY-7', judged, [{ ...stop, outcome: 'Bob declined it' }]), /nothing changed \(No human[^)]*\)\. Bob declined it\./);
+  assert.match(narrate('PAY-8', [], [stop]), /tried to move it/, 'an item with nothing but a stopped attempt still has a story');
 });
 
 test('credits built-in agents that Jira labels, and only waives review when a person was in the chat', () => {

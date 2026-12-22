@@ -19,7 +19,6 @@ Countersign records that link for every change you make.
    Countersign makes the change as itself and records your name, your operator and the human mandate that covered it.
 3. If `allowed` is false, call `cs-perform` or `cs-request` with a clear `rationale`. Countersign asks the accountable
    person (goal owner, assignee or project lead) to countersign. Tell your user who was asked and stop.
-
 4. If the status is `paused`, a person has suspended every agent in that project. Nothing you ask for will go through
    until someone resumes them. Tell your user who paused agents and why, then stop.
 

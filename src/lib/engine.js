@@ -483,16 +483,18 @@ export function summarize(entries, { days = 14, now = Date.now() } = {}) {
 }
 
 // A plain-language chain of custody for one work item (used by Rovo and MCP replies).
-export function narrate(issueKey, entries) {
+// Moves the workflow gate stopped are part of the story too: someone tried, and nothing changed.
+export function narrate(issueKey, entries, stops = []) {
   const agentEntries = entries.filter((e) => e.actor.type === 'agent');
-  if (!entries.length) return `${issueKey} has no recorded changes yet.`;
+  if (!entries.length && !stops.length) return `${issueKey} has no recorded changes yet.`;
   const lines = [];
+  const at = (ts) => new Date(ts).toISOString().replace('T', ' ').slice(0, 16);
   const humans = new Set(entries.filter((e) => e.verdict === VERDICT.HUMAN).map((e) => e.actor.name));
   lines.push(
     `${issueKey}: ${entries.length} change(s). ${agentEntries.length} by agents, ${entries.length - agentEntries.length} from people's accounts (${[...humans].join(', ') || 'none'}). An agent that uses a person's login without Jira labeling it would appear as that person.`,
   );
+  const told = [];
   for (const e of agentEntries.slice(0, 12)) {
-    const when = new Date(e.ts).toISOString().replace('T', ' ').slice(0, 16);
     let who;
     if (e.verdict === VERDICT.COUNTERSIGNED) {
       who = e.gateway?.approvedByName
@@ -506,7 +508,16 @@ export function narrate(issueKey, entries) {
       who = `NO human authorization (${e.reason})`;
     }
     const review = e.review ? `; later ${e.review.decision} by ${e.review.byName}` : '';
-    lines.push(`- ${when} UTC: ${e.actor.name} ${describeChange(e)}: ${who}${review}.`);
+    told.push({ ts: e.ts, line: `- ${at(e.ts)} UTC: ${e.actor.name} ${describeChange(e)}: ${who}${review}.` });
   }
+  for (const s of [...stops].sort((a, b) => b.ts - a.ts).slice(0, 8)) {
+    told.push({
+      ts: s.ts,
+      line: `- ${at(s.ts)} UTC: ${s.actorName} tried to move it from ${s.from} to ${s.to}. The workflow gate stopped it, so nothing changed (${s.reason}).${
+        s.outcome ? ` ${s.outcome}.` : s.askedName ? ` ${s.askedName} was asked to sign for it.` : ''
+      }`,
+    });
+  }
+  lines.push(...told.sort((a, b) => b.ts - a.ts).map((t) => t.line));
   return lines.join('\n');
 }
