@@ -91,23 +91,8 @@ export async function teamsForUser(accountId) {
     .map((t) => ({ id: t.id, name: t.displayName || 'Team' }));
 }
 
-// Goals a person owns or contributes to (used to offer a goal link in the demo).
-const MY_GOALS_QUERY = `
-query countersign_userGoals($userId: ID!) {
-  atlassianUserGoalsAndProjects(userId: $userId, first: 10) {
-    edges { node { __typename ... on AtlassianGoal { id name key url owner { name ... on AtlassianUser { accountId } } } } }
-  }
-}`;
-
-export async function goalsForUser(accountId) {
-  const data = await twg(MY_GOALS_QUERY, { userId: `ari:cloud:identity::user/${accountId}` });
-  return (data?.atlassianUserGoalsAndProjects?.edges || [])
-    .map((e) => e?.node)
-    .filter((g) => g && g.__typename === 'AtlassianGoal')
-    .map((g) => ({ id: g.id, name: g.name, key: g.key, url: g.url, ownerAccountId: g.owner?.accountId, ownerName: g.owner?.name }));
-}
-
 // Picks the approver for an agent's request, then adds the approver's teams from the Teamwork Graph.
+// `maySign` says whether someone could sign for this change; if not, the request goes to the next person in line.
 // Returns { accountId, displayName, why, source, goals, teams }.
 export async function suggestApprover(args) {
   const approver = await pickApprover(args);
@@ -121,7 +106,7 @@ export async function suggestApprover(args) {
   return approver;
 }
 
-async function pickApprover({ cloudId, issue, requesterAccountId, useGraph = true, graphWho = 'user' }) {
+async function pickApprover({ cloudId, issue, requesterAccountId, maySign = async () => true, useGraph = true, graphWho = 'user' }) {
   let goals = [];
   if (useGraph && cloudId && issue?.id) {
     try {
@@ -130,7 +115,8 @@ async function pickApprover({ cloudId, issue, requesterAccountId, useGraph = tru
       console.log('Teamwork Graph goal lookup unavailable:', err.message);
     }
   }
-  const owned = goals.find((g) => g.ownerAccountId);
+  const owners = await Promise.all(goals.map(async (g) => Boolean(g.ownerAccountId) && (await maySign(g.ownerAccountId))));
+  const owned = goals.find((_, i) => owners[i]);
   if (owned) {
     return {
       accountId: owned.ownerAccountId,
@@ -141,7 +127,7 @@ async function pickApprover({ cloudId, issue, requesterAccountId, useGraph = tru
     };
   }
   const assignee = issue?.assignee;
-  if (assignee?.accountId && assignee.accountType !== 'app') {
+  if (assignee?.accountId && assignee.accountType !== 'app' && (await maySign(assignee.accountId))) {
     return {
       accountId: assignee.accountId,
       displayName: assignee.displayName,
@@ -152,7 +138,7 @@ async function pickApprover({ cloudId, issue, requesterAccountId, useGraph = tru
   }
   try {
     const project = await getProject(issue.projectKey);
-    if (project?.lead?.accountId) {
+    if (project?.lead?.accountId && (await maySign(project.lead.accountId))) {
       return {
         accountId: project.lead.accountId,
         displayName: project.lead.displayName,
@@ -164,15 +150,21 @@ async function pickApprover({ cloudId, issue, requesterAccountId, useGraph = tru
   } catch (err) {
     console.log('project lead lookup failed', err.message);
   }
-  if (requesterAccountId) {
+  if (requesterAccountId && (await maySign(requesterAccountId))) {
     const u = await getUser(requesterAccountId);
     return {
       accountId: requesterAccountId,
       displayName: u?.displayName || 'You',
-      why: 'No goal owner, assignee or project lead found, so the agent’s own operator decides',
+      why: 'No goal owner, assignee or project lead can sign for this, so the agent’s own operator decides',
       source: 'operator',
       goals,
     };
   }
-  return { accountId: null, displayName: 'A project admin', why: 'No approver found', source: 'none', goals };
+  return {
+    accountId: null,
+    displayName: null,
+    why: 'Anyone who could make this change can sign',
+    source: 'none',
+    goals,
+  };
 }

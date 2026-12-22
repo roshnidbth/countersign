@@ -8,24 +8,18 @@ import {
   transitionIssue,
   editIssue,
   assignIssue,
+  getUser,
   addComment,
-  myIssuePermissions,
 } from './jira.js';
-import { keys, set, get, del } from './store.js';
+import { keys, set, del } from './store.js';
 import { listMandates, useMandate } from './mandates.js';
 import { pauseState, pauseWindows } from './pause.js';
-import { evaluateAgentChange, delegateAgentId, VERDICT, capabilityOf } from './engine.js';
+import { evaluateAgentChange, delegateAgentId, VERDICT } from './engine.js';
 import { normalizeIssue } from './ledger.js';
-import { uid, same, adfDoc, adfText, isIssueKey } from './util.js';
+import { NEEDS } from './signrules.js';
+import { uid, same, adfDoc, adfText, isIssueKey, GatewayError } from './util.js';
 
 export const ACTIONS = ['transition', 'edit', 'assign', 'comment'];
-
-export class GatewayError extends Error {
-  constructor(message) {
-    super(message);
-    this.userMessage = message;
-  }
-}
 
 // Jira changelog uses these names for the fields Countersign can edit.
 const FIELD_ALIASES = {
@@ -64,9 +58,11 @@ function fieldsFor(action, field) {
 }
 
 // Resolves what a requested change means concretely (for example, the real target status name).
-export async function resolveChange({ issueKey, action, field, value }) {
+// `toId` is an assignee that was already settled when the request was made.
+export async function resolveChange({ issueKey, action, field, value, toId = null }) {
   if (!isIssueKey(issueKey)) throw new GatewayError(`"${issueKey}" is not a Jira work item key like PROJ-123`);
   const key = String(issueKey).trim().toUpperCase();
+  if (String(value ?? '').length > 30000) throw new GatewayError('That text is longer than Jira allows');
   const act = normalizeAction(action);
   if (!ACTIONS.includes(act)) {
     throw new GatewayError(`Unsupported action "${action}". Use one of: ${ACTIONS.join(', ')}`);
@@ -84,6 +80,9 @@ export async function resolveChange({ issueKey, action, field, value }) {
     ts: Date.now(),
   };
   if (act === 'edit' && !field) throw new GatewayError('Say which field to edit (for example priority, labels, summary, duedate)');
+  if (act === 'transition' && same(issue.status, value)) {
+    return { issue, change: { ...change, from: issue.status, to: issue.status, already: true } };
+  }
   if (act === 'transition') {
     const transitions = await getTransitions(issue.key, 'app');
     const t =
@@ -108,33 +107,35 @@ export async function resolveChange({ issueKey, action, field, value }) {
       labels: issue.labels.join(' '),
     }[change.field];
     change.from = current ?? null;
+    if (change.field === 'priority' && same(current, value)) change.already = true;
+  }
+  if (act === 'assign') {
+    // Settled now, so the person who signs sees exactly who will get the work.
+    const person = toId ? await getUser(toId) : value ? await findPerson(value) : null;
+    if (toId && !person) throw new GatewayError(`${value} no longer has an account here`);
+    change.from = issue.assignee?.displayName || null;
+    change.to = person?.displayName || null;
+    change.toId = person?.accountId || null;
   }
   return { issue, change };
 }
 
-export async function checkAuthorization({ issueKey, action, field, value, agentName, operator }) {
-  const { issue, change } = await resolveChange({ issueKey, action, field, value });
+export function alreadyThere(issue, change) {
+  return change.capability === 'transition' ? `${issue.key} is already in ${issue.status}` : `${issue.key} already has ${issue.priority} priority`;
+}
+
+// `permissions` is what the person running the agent may do on this work item (see access.js).
+export async function checkAuthorization({ issue, change, agentName, operator, permissions }) {
   const agentId = delegateAgentId(operator?.accountId, agentName);
   const [all, pause] = await Promise.all([listMandates(issue.projectKey), pauseState(issue.projectKey)]);
   const mandates = all.filter((m) => m.state === 'active');
   const res = evaluateAgentChange(agentId, change, mandates, { strictUses: true, pauses: pauseWindows(pause) });
-  let operatorCanDoIt = null;
-  if (operator?.accountId && operator.canUseAsUser !== false) {
-    try {
-      const perms = await myIssuePermissions(issue.key, ['EDIT_ISSUES', 'TRANSITION_ISSUES', 'ASSIGN_ISSUES', 'ADD_COMMENTS']);
-      const needed = { transition: 'TRANSITION_ISSUES', edit: 'EDIT_ISSUES', assign: 'ASSIGN_ISSUES', comment: 'ADD_COMMENTS' }[
-        change.capability
-      ];
-      operatorCanDoIt = perms[needed];
-    } catch {
-      operatorCanDoIt = null; // asUser is not always available (for example from some MCP clients)
-    }
-  }
+  const operatorCanDoIt = Boolean(permissions[NEEDS[change.capability]]);
   return {
-    allowed: res.verdict === VERDICT.MANDATED && operatorCanDoIt !== false,
+    allowed: res.verdict === VERDICT.MANDATED && operatorCanDoIt,
     paused: Boolean(res.paused),
     verdict: res.verdict,
-    reason: res.paused ? res.reason : operatorCanDoIt === false ? 'The person operating this agent does not have permission to do this in Jira' : res.reason,
+    reason: res.paused || operatorCanDoIt ? res.reason : 'The person operating this agent does not have permission to do this in Jira',
     mandate: res.mandate,
     agentId,
     issue,
@@ -198,12 +199,19 @@ export async function execute({ issue, change, value, agent, mandate, requestId 
   }
 }
 
-async function findAccountId(query) {
-  if (/^[0-9a-f]{24}$|^\d+:[0-9a-f-]{20,}$/i.test(String(query))) return String(query);
-  const res = await jira('app', route`/rest/api/3/user/search?query=${query}&maxResults=5`);
-  const human = (res || []).find((u) => u.accountType === 'atlassian');
-  if (!human) throw new GatewayError(`No Jira user matches "${query}"`);
-  return human.accountId;
+// Finds one person by name, email or account ID. A signature must never cover "one of several people called Sam".
+async function findPerson(query) {
+  if (/^[0-9a-f]{24}$|^\d+:[0-9a-f-]{20,}$/i.test(String(query))) {
+    const known = await getUser(String(query));
+    if (known?.accountId) return known;
+  }
+  const res = await jira('app', route`/rest/api/3/user/search?query=${query}&maxResults=20`);
+  const people = (res || []).filter((u) => u.accountType === 'atlassian' && u.active !== false);
+  const exact = people.filter((u) => same(u.displayName, query) || same(u.emailAddress, query));
+  if (exact.length === 1) return exact[0];
+  if (people.length === 1) return people[0];
+  if (!people.length) throw new GatewayError(`No Jira user matches "${query}"`);
+  throw new GatewayError(`More than one person matches "${query}". Give their full name or email address`);
 }
 
 async function applyChange(issue, change, value, record) {
@@ -218,9 +226,8 @@ async function applyChange(issue, change, value, record) {
       }
       return `Moved ${issue.key} to ${change.to}`;
     case 'assign': {
-      const accountId = value ? await findAccountId(value) : null;
-      await assignIssue(issue.key, accountId, 'app');
-      return accountId ? `Assigned ${issue.key}` : `Unassigned ${issue.key}`;
+      await assignIssue(issue.key, change.toId || null, 'app');
+      return change.toId ? `Assigned ${issue.key} to ${change.to}` : `Unassigned ${issue.key}`;
     }
     case 'comment': {
       const doc = adfDoc([
@@ -281,9 +288,3 @@ export async function recordBypass({ issue, fields, agent, note }) {
   await set(keys.gateway(issue.projectKey, issue.key, ts, record.id), record);
   return record;
 }
-
-export async function getGatewayRecord(projectKey, issueKey, ts, id) {
-  return get(keys.gateway(projectKey, issueKey, ts, id));
-}
-
-export { capabilityOf };

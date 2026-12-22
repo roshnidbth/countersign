@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Modal } from '@forge/bridge';
 import { call } from './api.js';
-import { Button, Icon, Spinner, ErrorBanner, useResource, Empty } from './ui.jsx';
+import { Button, Choice, Icon, Spinner, ErrorBanner, useResource, Empty } from './ui.jsx';
 import { Timeline, RequestCard, MandateRow, openGrantModal } from './components.jsx';
 import { describeChange, timeAgo, withStops } from './format.js';
 
@@ -174,15 +174,16 @@ export function IssueChain({ issueKey, inModal }) {
         </div>
       ) : null}
       <div className="cs-row cs-mt">
-        {[
-          ['all', 'Everything'],
-          ['agents', 'Agent changes'],
-          ['review', 'Needs a decision'],
-        ].map(([v, label]) => (
-          <span key={v} className={`cs-check ${filter === v ? 'on' : ''}`} role="radio" aria-checked={filter === v} tabIndex={0} onClick={() => setFilter(v)} onKeyDown={(e) => e.key === 'Enter' && setFilter(v)}>
-            {label}
-          </span>
-        ))}
+        <Choice
+          label="Show"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            ['all', 'Everything'],
+            ['agents', 'Agent changes'],
+            ['review', 'Needs a decision'],
+          ]}
+        />
         <span className="cs-spacer" />
         <Button small appearance="subtle" icon="refresh" onClick={res.reload} loading={res.loading}>
           Refresh

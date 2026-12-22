@@ -3,13 +3,15 @@ import { keys, get, set, listValues } from './store.js';
 import { createMandate } from './mandates.js';
 import { recordAudit, rememberAgent } from './audit.js';
 import { suggestApprover } from './graph.js';
-import { addComment, notifyUsers, myIssuePermissions, siteBaseUrl, browseUrl } from './jira.js';
-import { execute, resolveChange, GatewayError } from './gateway.js';
+import { addComment, notifyUsers, siteBaseUrl, browseUrl } from './jira.js';
+import { execute, resolveChange, alreadyThere } from './gateway.js';
 import { getSettings } from './settings.js';
-import { uid, same, clampText, adfDoc, adfText, adfMention, adfPanel, DAY } from './util.js';
+import { uid, same, clampText, adfDoc, adfText, adfMention, adfPanel, DAY, GatewayError } from './util.js';
 import { describeChange } from './engine.js';
 import { pauseState } from './pause.js';
 import { withBriefs } from './brief.js';
+import { issuePermissions, projectPermissions, couldSign } from './access.js';
+import { cannotDecide, cannotGrant } from './signrules.js';
 
 const REQUEST_TTL = 7 * DAY;
 
@@ -19,17 +21,17 @@ export function describeRequest(r) {
     case 'transition':
       return `move ${r.issueKey} to ${r.to || r.value}`;
     case 'assign':
-      return r.value ? `assign ${r.issueKey} to ${r.value}` : `unassign ${r.issueKey}`;
+      return r.to || r.value ? `assign ${r.issueKey} to ${r.to || r.value}` : `unassign ${r.issueKey}`;
     case 'comment':
       return `comment on ${r.issueKey}`;
     case 'edit':
-      return `set ${r.field} on ${r.issueKey} to "${r.value}"`;
+      return String(r.value ?? '').length > 80 ? `change ${r.field} on ${r.issueKey}` : `set ${r.field} on ${r.issueKey} to "${r.value}"`;
     default:
       return `${describeChange({ capability: r.action, field: r.field, from: r.from, to: r.to })} on ${r.issueKey}`;
   }
 }
 
-function withState(r, now = Date.now()) {
+export function withState(r, now = Date.now()) {
   if (r.status === 'pending' && r.createdAt + REQUEST_TTL < now) return { ...r, status: 'expired' };
   return r;
 }
@@ -53,13 +55,16 @@ export async function createRequest({ issue, change, value, rationale, agent, ch
       r.issueKey === issue.key &&
       r.action === change.capability &&
       same(r.field, change.field) &&
-      same(r.to, change.to),
+      same(r.to, change.to) &&
+      (r.toId || null) === (change.toId || null),
   );
   if (dup) return { request: dup, duplicate: true };
 
+  const settings = await getSettings();
   const approver = await suggestApprover({
     cloudId,
     issue,
+    maySign: async (accountId) => !(settings.requireSeparateApprover && accountId === agent.delegateOf) && couldSign(accountId, issue.key, change.capability),
     requesterAccountId: agent.delegateOf,
     useGraph: channel !== 'trigger',
     // Jira calls the workflow gate without a user session, so the graph is asked as the app there.
@@ -78,6 +83,7 @@ export async function createRequest({ issue, change, value, rationale, agent, ch
     field: change.field,
     from: change.from ?? null,
     to: change.to ?? null,
+    toId: change.toId || null,
     value: value ?? change.to ?? null,
     toCategory: change.toCategory || null,
     rationale: clampText(rationale || 'No reason given', 600),
@@ -127,8 +133,10 @@ export async function announceRequest(request) {
       const why = [adfText(request.channel === 'gate' ? 'What happened: ' : 'Why: ', [{ type: 'strong' }]), adfText(request.rationale)];
       const who = approver.accountId
         ? [adfText('Countersign needed from '), adfMention(approver.accountId, approver.displayName), adfText(` (${approver.why}).`)]
-        : [adfText('Any project admin can countersign it.')];
-      const how = [adfText('Approve or decline it in the Countersign panel on this work item.', [{ type: 'em' }])];
+        : [adfText(`${approver.why}.`)];
+      // The text of a proposed comment stays in the panel: posting it here would publish it before anyone signed.
+      const read = request.action === 'comment' ? 'Read the comment, then approve or decline it' : 'Approve or decline it';
+      const how = [adfText(`${read} in the Countersign panel on this work item.`, [{ type: 'em' }])];
       await addComment(issue.key, adfDoc([adfPanel('note', [line, why, who, how])]), 'app');
     } catch (err) {
       console.warn('request comment failed', err.message);
@@ -152,24 +160,29 @@ export async function decideRequest({ projectKey, id, decision, scope = 'once', 
   const r = await getRequest(projectKey, id);
   if (!r) throw new GatewayError('Request not found');
   if (r.status !== 'pending') throw new GatewayError(`This request is already ${r.status}`);
-  const settings = await getSettings();
-  if (settings.requireSeparateApprover && r.delegateOf && r.delegateOf === decider.accountId) {
-    throw new GatewayError('Your settings require someone other than the agent’s operator to countersign');
-  }
-  if (decision === 'approve' && (await pauseState(projectKey)).active) {
-    throw new GatewayError(`Agents are paused in ${projectKey}. Resume them before you countersign.`);
-  }
   // The decider must be allowed to make this change themselves. What they were shown is kept with the decision.
-  const [perms, seen] = await Promise.all([
-    myIssuePermissions(r.issueKey, ['EDIT_ISSUES', 'TRANSITION_ISSUES', 'ASSIGN_ISSUES', 'ADD_COMMENTS']),
+  const [settings, pause, permissions, seen] = await Promise.all([
+    getSettings(),
+    pauseState(projectKey),
+    issuePermissions(r.issueKey),
     listRequests(projectKey)
       .then((all) => withBriefs([r], all, { cloudId }))
       .then(([b]) => b.brief || [])
       .catch(() => []),
   ]);
-  const needed = { transition: 'TRANSITION_ISSUES', edit: 'EDIT_ISSUES', assign: 'ASSIGN_ISSUES', comment: 'ADD_COMMENTS' }[r.action];
-  if (decision === 'approve' && needed && !perms[needed]) {
-    throw new GatewayError('You need permission to make this change yourself before you can countersign it');
+  const problem = cannotDecide({
+    request: r,
+    decision,
+    personId: decider.accountId,
+    permissions,
+    fourEyes: settings.requireSeparateApprover,
+    paused: Boolean(pause.active),
+  });
+  if (problem) throw new GatewayError(problem);
+  if (decision === 'approve' && scope === 'project') {
+    // This one signature would cover work items they have not looked at, so their permission has to cover the project.
+    const tooWide = cannotGrant({ projectKey, capabilities: [r.action], agentId: r.agentId, personId: decider.accountId, permissions: await projectPermissions(projectKey) });
+    if (tooWide) throw new GatewayError(tooWide);
   }
 
   const now = Date.now();
@@ -265,7 +278,8 @@ export async function decideRequest({ projectKey, id, decision, scope = 'once', 
   let execution = null;
   if (executeNow) {
     try {
-      const { issue, change } = await resolveChange({ issueKey: r.issueKey, action: r.action, field: r.field, value: r.value });
+      const { issue, change } = await resolveChange({ issueKey: r.issueKey, action: r.action, field: r.field, value: r.value, toId: r.action === 'assign' ? r.toId : null });
+      if (change.already) throw new GatewayError(`${alreadyThere(issue, change)}, so there was nothing left to change`);
       const rec = await execute({
         issue,
         change,

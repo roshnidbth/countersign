@@ -6,6 +6,7 @@ import {
   recentProjects,
   hasGlobalAdmin,
   searchUsers,
+  getUser,
   myProjectPermissions,
   siteBaseUrl,
   projectStatuses,
@@ -18,26 +19,28 @@ import { listReleases, releaseReport, publishReport, confluenceSpaces } from './
 import { listAudit, listKnownAgents } from './lib/audit.js';
 import { runDemoStep, tryGate, DEMO_STEPS } from './lib/demo.js';
 import { pauseState, pauseAgents, resumeAgents } from './lib/pause.js';
-import { withBriefs } from './lib/brief.js';
+import { withBriefs, BRIEF_FIELDS } from './lib/brief.js';
+import { requireProject, projectPermissions, issuePermissions, visibleIssues, sightOf } from './lib/access.js';
+import { cannotGrant, ownAgent, FOUR_EYES } from './lib/signrules.js';
 import { suggestMandates } from './lib/insight.js';
-import { listValues, get, keys, bust } from './lib/store.js';
-import { delegateAgentId } from './lib/engine.js';
-import { errorMessage, DAY } from './lib/util.js';
+import { get, keys } from './lib/store.js';
+import { delegateAgentId, operatorOf } from './lib/engine.js';
+import { errorMessage, needsConsent, toList, projectOf, GatewayError, DAY } from './lib/util.js';
 import { APP_UUID } from './appinfo.js';
 
 const users = new Map();
 
 async function whoAmI(req) {
   const accountId = req.context.accountId;
-  if (!accountId) throw new Error('Sign in to use Countersign');
+  if (!accountId) throw new GatewayError('Sign in to use Countersign');
   if (users.has(accountId)) return users.get(accountId);
-  let displayName = 'You';
-  try {
-    displayName = (await myself('user')).displayName || displayName;
-  } catch {
-    /* keep default */
-  }
-  const me = { accountId, displayName };
+  const found = await myself('user').catch((err) => {
+    if (needsConsent(err)) throw err;
+    return getUser(accountId);
+  });
+  // The name goes on every signature, so it is never guessed.
+  if (!found?.displayName) throw new GatewayError('Jira could not confirm who you are just now. Try again in a moment.');
+  const me = { accountId, displayName: found.displayName };
   users.set(accountId, me);
   return me;
 }
@@ -48,12 +51,14 @@ function cloudIdOf(req) {
   return install.includes('/') ? install.split('/').pop() : null;
 }
 
-// Wraps every resolver so the UI always gets { ok, data } or { ok: false, error }.
+// Wraps every resolver so the UI always gets { ok, data } or { ok: false, error }. Missing consent is the exception:
+// Atlassian answers that one with its own "Allow access" screen.
 function safe(fn) {
   return async (req) => {
     try {
       return { ok: true, data: await fn(req.payload || {}, req) };
     } catch (err) {
+      if (needsConsent(err)) throw err;
       console.error('resolver error', err?.message, err?.stack?.split('\n').slice(0, 3).join(' | '));
       return { ok: false, error: errorMessage(err) };
     }
@@ -64,10 +69,21 @@ function mcpEndpoint() {
   return APP_UUID ? `https://mcp.atlassian.com/forge/${APP_UUID}` : null;
 }
 
-async function requireProjectWrite(projectKey) {
-  const perms = await myProjectPermissions(projectKey, ['EDIT_ISSUES', 'TRANSITION_ISSUES', 'BROWSE_PROJECTS']);
-  if (!perms.BROWSE_PROJECTS) throw new Error(`You cannot see project ${projectKey}`);
-  return perms;
+// Loads a project's stored records, but hands them over only to someone who can see the project in Jira.
+async function forReader(projectKey, load) {
+  const [, data] = await Promise.all([requireProject(projectKey), load()]);
+  return data;
+}
+
+// Says up front when the four-eyes rule keeps this reader from signing a request.
+async function forSigner(requests, req) {
+  if (!(await getSettings()).requireSeparateApprover) return requests;
+  return requests.map((r) => (r.status === 'pending' && ownAgent(r, req.context.accountId) ? { ...r, cannotSign: FOUR_EYES } : r));
+}
+
+async function readable(projectKey, load) {
+  const rows = await forReader(projectKey, load);
+  return rows.filter(await sightOf(rows));
 }
 
 export function defineResolvers(resolver) {
@@ -119,7 +135,7 @@ export function defineResolvers(resolver) {
         stops: records.stops,
         pause: records.pause.active,
         entries: ledger.entries.map((e) => ({ ...e, revertable: canRevert(e) })),
-        pending,
+        pending: await forSigner(pending, req),
         mandates: ledger.mandates.map((m) => ({ ...m, description: describeMandate(m) })),
       };
     }),
@@ -129,14 +145,16 @@ export function defineResolvers(resolver) {
     'project.overview',
     safe(async ({ projectKey, days = 30 }, req) => {
       const ledger = await projectLedger(projectKey, { days, max: 100, cloudId: cloudIdOf(req) });
-      const [requests, mandates, audit, gate] = await Promise.all([
+      const [allRequests, allMandates, allAudit, gate] = await Promise.all([
         listRequests(projectKey),
         listMandates(projectKey),
-        listAudit({ projectKey, max: 12 }),
+        listAudit({ projectKey, max: 24 }),
         get(keys.gate(projectKey)),
       ]);
       const since = Date.now() - days * DAY;
-      const stops = ledger.records.stops.filter((s) => s.ts >= since).sort((a, b) => b.ts - a.ts);
+      const allStops = ledger.records.stops.filter((s) => s.ts >= since).sort((a, b) => b.ts - a.ts);
+      const canSee = await sightOf([...allRequests, ...allMandates, ...allAudit, ...allStops], ledger.issues.map((i) => i.key));
+      const [requests, mandates, audit, stops] = [allRequests, allMandates, allAudit, allStops].map((rows) => rows.filter(canSee));
       const queue = reviewQueue(ledger.entries);
       return {
         summary: ledger.summary,
@@ -150,7 +168,7 @@ export function defineResolvers(resolver) {
           .filter((e) => e.actor.type === 'agent')
           .slice(0, 12)
           .map((e) => ({ ...e, revertable: canRevert(e) })),
-        audit,
+        audit: audit.slice(0, 12),
         pause: ledger.records.pause,
         gate,
         stops: stops.slice(0, 20),
@@ -166,7 +184,7 @@ export function defineResolvers(resolver) {
       const ledger = await projectLedger(projectKey, { days, max: 100, cloudId: cloudIdOf(req) });
       return {
         entries: ledger.entries.slice(0, 400).map((e) => ({ ...e, revertable: canRevert(e) })),
-        stops: ledger.records.stops,
+        stops: ledger.records.stops.filter(await sightOf(ledger.records.stops, ledger.issues.map((i) => i.key))),
         summary: ledger.summary,
         issuesScanned: ledger.issues.length,
       };
@@ -176,7 +194,7 @@ export function defineResolvers(resolver) {
   resolver.define(
     'mandates.list',
     safe(async ({ projectKey }) => {
-      const mandates = await listMandates(projectKey);
+      const mandates = await readable(projectKey, () => listMandates(projectKey));
       return mandates.map((m) => ({ ...m, description: describeMandate(m) }));
     }),
   );
@@ -185,15 +203,11 @@ export function defineResolvers(resolver) {
     'mandates.create',
     safe(async (input, req) => {
       const me = await whoAmI(req);
-      const perms = await requireProjectWrite(input.projectKey);
-      const caps = input.capabilities || [];
-      if ((caps.includes('edit') || caps.includes('assign') || caps.includes('comment')) && !perms.EDIT_ISSUES) {
-        throw new Error('You can only delegate what you can do yourself: you cannot edit work in this project');
-      }
-      if (caps.includes('transition') && !perms.TRANSITION_ISSUES) {
-        throw new Error('You can only delegate what you can do yourself: you cannot move work in this project');
-      }
-      let agent = { agentId: input.agentId, agentName: input.agentName, agentKind: input.agentKind };
+      const projectKey = String(input.projectKey || '').toUpperCase();
+      const issueKey = input.issueKey ? String(input.issueKey).trim().toUpperCase() : null;
+      if (issueKey && projectOf(issueKey) !== projectKey) throw new GatewayError(`${issueKey} is not in ${projectKey}`);
+      const [settings, permissions] = await Promise.all([getSettings(), issueKey ? issuePermissions(issueKey) : projectPermissions(projectKey)]);
+      let agent = { agentId: input.agentId, agentName: input.agentName, agentKind: input.agentKind, delegateOf: operatorOf(input.agentId) };
       if (input.agentKind === 'delegate' && !input.agentId) {
         // A new AI agent operated by the person granting the mandate (or a named operator).
         const operatorId = input.delegateOf || me.accountId;
@@ -205,8 +219,16 @@ export function defineResolvers(resolver) {
           delegateName: input.delegateName || (operatorId === me.accountId ? me.displayName : null),
         };
       }
-      const m = await createMandate({ ...input, ...agent }, me, { source: 'manual' });
-      await bust(`overview:${input.projectKey}`);
+      const problem = cannotGrant({
+        projectKey,
+        capabilities: toList(input.capabilities),
+        agentId: agent.agentId,
+        personId: me.accountId,
+        permissions,
+        fourEyes: settings.requireSeparateApprover,
+      });
+      if (problem) throw new GatewayError(problem);
+      const m = await createMandate({ ...input, ...agent, projectKey, issueKey }, me, { source: 'manual' });
       return { ...m, description: describeMandate(m) };
     }),
   );
@@ -215,7 +237,7 @@ export function defineResolvers(resolver) {
     'mandates.revoke',
     safe(async ({ projectKey, id }, req) => {
       const me = await whoAmI(req);
-      await requireProjectWrite(projectKey);
+      await requireProject(projectKey, { write: true });
       const m = await revokeMandate(projectKey, id, me);
       return { ...m, description: describeMandate(m) };
     }),
@@ -226,7 +248,9 @@ export function defineResolvers(resolver) {
   resolver.define(
     'agents.list',
     safe(async ({ projectKey }) => {
-      const [known, requests, mandates] = await Promise.all([listKnownAgents(projectKey), listRequests(projectKey), listMandates(projectKey)]);
+      const [known, requests, mandates] = await forReader(projectKey, () =>
+        Promise.all([listKnownAgents(projectKey), listRequests(projectKey), listMandates(projectKey)]),
+      );
       const agents = new Map(known.map((a) => [a.agentId, a]));
       for (const x of [...requests, ...mandates]) {
         if (!x.agentId || agents.has(x.agentId)) continue;
@@ -240,8 +264,10 @@ export function defineResolvers(resolver) {
   resolver.define(
     'requests.list',
     safe(async ({ projectKey, status }, req) => {
-      const all = await listRequests(projectKey);
-      return withBriefs(status ? all.filter((r) => r.status === status) : all, all, { cloudId: cloudIdOf(req) });
+      const all = await forReader(projectKey, () => listRequests(projectKey));
+      const facts = await visibleIssues(all.map((r) => r.issueKey), BRIEF_FIELDS);
+      const rows = all.filter((r) => facts.has(r.issueKey) && (!status || r.status === status));
+      return forSigner(await withBriefs(rows, all, { cloudId: cloudIdOf(req), facts }), req);
     }),
   );
 
@@ -275,7 +301,7 @@ export function defineResolvers(resolver) {
   resolver.define(
     'settings.save',
     safe(async (patch) => {
-      if (!(await hasGlobalAdmin())) throw new Error('Only Jira admins can change Countersign settings');
+      if (!(await hasGlobalAdmin())) throw new GatewayError('Only Jira admins can change Countersign settings');
       return saveSettings(patch);
     }),
   );
@@ -284,8 +310,7 @@ export function defineResolvers(resolver) {
     'agents.pause',
     safe(async ({ projectKey, reason }, req) => {
       const me = await whoAmI(req);
-      const perms = await requireProjectWrite(projectKey);
-      if (!perms.EDIT_ISSUES && !perms.TRANSITION_ISSUES) throw new Error(`You need to be able to change work in ${projectKey} to pause its agents`);
+      await requireProject(projectKey, { write: true });
       return pauseAgents(projectKey, reason, me);
     }),
   );
@@ -294,10 +319,10 @@ export function defineResolvers(resolver) {
     'agents.resume',
     safe(async ({ projectKey }, req) => {
       const me = await whoAmI(req);
-      const state = await pauseState(projectKey);
+      const state = await forReader(projectKey, () => pauseState(projectKey));
       if (state.active && state.active.by !== me.accountId) {
         const perms = await myProjectPermissions(projectKey, ['ADMINISTER_PROJECTS']);
-        if (!perms.ADMINISTER_PROJECTS) throw new Error(`Only ${state.active.byName} or an admin of ${projectKey} can resume its agents`);
+        if (!perms.ADMINISTER_PROJECTS) throw new GatewayError(`Only ${state.active.byName} or an admin of ${projectKey} can resume its agents`);
       }
       return resumeAgents(projectKey, me);
     }),
@@ -307,20 +332,21 @@ export function defineResolvers(resolver) {
     'gate.try',
     safe(async ({ projectKey }, req) => {
       const me = await whoAmI(req);
-      await requireProjectWrite(projectKey);
+      await requireProject(projectKey, { write: true });
       return tryGate(projectKey, me);
     }),
   );
 
   resolver.define('users.search', safe(async ({ query }) => (query ? searchUsers(query) : [])));
 
-  resolver.define('audit.list', safe(async ({ projectKey }) => listAudit({ projectKey, max: 100 })));
+  resolver.define('audit.list', safe(async ({ projectKey }) => readable(projectKey, () => listAudit({ projectKey, max: 100 }))));
 
   resolver.define(
     'demo.step',
     safe(async ({ step, state }, req) => {
       const me = await whoAmI(req);
-      await requireProjectWrite(state.projectKey);
+      const may = await requireProject(state.projectKey, { write: true });
+      if (!may.CREATE_ISSUES || !may.TRANSITION_ISSUES) throw new GatewayError('The demo creates work items and moves them, so pick a project where you can do both');
       return runDemoStep(step, state, me, cloudIdOf(req));
     }),
   );

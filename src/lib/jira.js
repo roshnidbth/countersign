@@ -101,11 +101,33 @@ export async function myProjectPermissions(projectKey, permissions = ['ADMINISTE
   return out;
 }
 
+// Whether an account holds a permission on a work item or in a project. The app asks, so it works without a session.
+// Jira does not count security levels here (see isRestricted).
+export async function accountHas(accountId, permission, { issueKey, projectKey }) {
+  try {
+    const res = await jira(
+      'app',
+      issueKey
+        ? route`/rest/api/3/user/permission/search?permissions=${permission}&issueKey=${issueKey}&accountId=${accountId}`
+        : route`/rest/api/3/user/permission/search?permissions=${permission}&projectKey=${projectKey}&accountId=${accountId}`,
+    );
+    return (res || []).some((u) => u.accountId === accountId);
+  } catch (err) {
+    if ([400, 404].includes(err.status)) return false;
+    throw err;
+  }
+}
+
 // ---------- projects ----------
 
 export async function listProjects(who = 'user') {
-  const res = await jira(who, route`/rest/api/3/project/search?maxResults=50&orderBy=name&expand=lead`);
-  return (res?.values || []).map((p) => ({
+  const found = [];
+  for (let page = 0; page < 6; page++) {
+    const res = await jira(who, route`/rest/api/3/project/search?startAt=${found.length}&maxResults=50&orderBy=name&expand=lead`);
+    found.push(...(res?.values || []));
+    if (res?.isLast !== false || !res?.values?.length) break;
+  }
+  return found.map((p) => ({
     id: p.id,
     key: p.key,
     name: p.name,
@@ -140,8 +162,8 @@ export async function projectStatuses(projectKey) {
   return [...byName.values()].sort((a, b) => (order[a.category] ?? 1) - (order[b.category] ?? 1));
 }
 
-export async function getVersions(projectKey) {
-  const res = await jira('user', route`/rest/api/3/project/${projectKey}/versions`);
+export async function getVersions(projectKey, who = 'user') {
+  const res = await jira(who, route`/rest/api/3/project/${projectKey}/versions`);
   return (res || []).map((v) => ({
     id: v.id,
     name: v.name,
@@ -167,6 +189,13 @@ export async function getCreateIssueTypes(projectKey) {
 
 const ISSUE_FIELDS = 'summary,status,project,issuetype,priority,assignee,reporter,creator,created,updated,labels,fixVersions';
 
+// A work item can be limited to some of the people who see its project. The app itself sees them all, so lists it
+// reads for someone else leave those out.
+const RESTRICTIONS = ['security', 'issuerestriction'];
+const isRestricted = ({ fields = {} }) => Boolean(fields.security) || Object.values(fields.issuerestriction?.issuerestrictions || {}).some((v) => v?.length);
+const fieldsFor = (who, fields) => (who === 'app' ? [...fields, ...RESTRICTIONS] : fields);
+const forReader = (who, issues) => (who === 'app' ? issues.filter((i) => !isRestricted(i)) : issues);
+
 export async function getIssue(issueKey, who = 'user') {
   return jira(who, route`/rest/api/3/issue/${issueKey}?fields=${ISSUE_FIELDS}`);
 }
@@ -175,13 +204,20 @@ export async function searchIssues(jql, { who = 'user', max = 100, fields = ISSU
   const issues = [];
   let nextPageToken;
   do {
-    const body = { jql, fields, maxResults: Math.min(100, max - issues.length) };
+    const body = { jql, fields: fieldsFor(who, fields), maxResults: Math.min(100, max - issues.length) };
     if (nextPageToken) body.nextPageToken = nextPageToken;
     const res = await jira(who, route`/rest/api/3/search/jql`, { method: 'POST', body });
     issues.push(...(res?.issues || []));
     nextPageToken = res?.nextPageToken;
   } while (nextPageToken && issues.length < max);
-  return issues;
+  return forReader(who, issues);
+}
+
+// Up to 100 work items by key. Jira leaves out the ones that are gone or that `who` cannot see.
+export async function bulkIssues(issueKeys, fields, who = 'user') {
+  if (!issueKeys.length) return [];
+  const res = await jira(who, route`/rest/api/3/issue/bulkfetch`, { method: 'POST', body: { issueIdsOrKeys: issueKeys, fields: fieldsFor(who, fields) } });
+  return forReader(who, res?.issues || []);
 }
 
 export async function getChangelog(issueKey, who = 'user') {

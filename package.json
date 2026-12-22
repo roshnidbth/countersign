@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "build:ui": "npm --prefix static/app run build",
-    "test": "node --test test/engine.test.mjs test/gate.test.mjs"
+    "test": "node --test --experimental-test-module-mocks test/engine.test.mjs test/gate.test.mjs test/access.test.mjs"
   },
   "dependencies": {
     "@forge/api": "^8.6.1",

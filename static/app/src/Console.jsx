@@ -10,6 +10,7 @@ import {
   Bars,
   TrustBar,
   Button,
+  Choice,
   Icon,
   Lozenge,
   Spinner,
@@ -42,6 +43,7 @@ export function Console({ boot, initialProject }) {
   const [tab, setTab] = useState('overview');
   const [pausing, setPausing] = useState(false);
   const [tick, setTick] = useState(0);
+  const [settings, setSettings] = useState(boot.settings); // kept here, so a saved change survives switching tabs
   useEffect(() => {
     try {
       if (projectKey) window.localStorage.setItem('cs-project', projectKey);
@@ -116,7 +118,7 @@ export function Console({ boot, initialProject }) {
         ) : tab === 'connect' ? (
           <Connect boot={boot} projectKey={projectKey} />
         ) : (
-          <Controls boot={boot} o={o} projectKey={projectKey} refresh={refresh} />
+          <Controls boot={boot} settings={settings} onSettings={setSettings} o={o} projectKey={projectKey} refresh={refresh} />
         )}
       </Fragment>
     </div>
@@ -775,15 +777,16 @@ function Ledger({ projectKey, tick, refresh }) {
   return (
     <div className="cs-stack">
       <div className="cs-row">
-        {[
-          ['agents', 'Agent changes'],
-          ['all', 'Everyone'],
-          ['review', 'Needs a decision'],
-        ].map(([v, label]) => (
-          <span key={v} className={`cs-check ${filter === v ? 'on' : ''}`} role="radio" aria-checked={filter === v} tabIndex={0} onClick={() => setFilter(v)} onKeyDown={(e) => e.key === 'Enter' && setFilter(v)}>
-            {label}
-          </span>
-        ))}
+        <Choice
+          label="Show"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            ['agents', 'Agent changes'],
+            ['all', 'Everyone'],
+            ['review', 'Needs a decision'],
+          ]}
+        />
         <select className="cs-select" style={{ width: 220 }} value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="Agent">
           <option value="all">All agents</option>
           {agents.map((a) => (
@@ -1074,17 +1077,15 @@ function Connect({ boot, projectKey }) {
 
 // ---------- controls ----------
 
-function Controls({ boot, o, projectKey, refresh }) {
+function Controls({ boot, settings, onSettings, o, projectKey, refresh }) {
   const toast = useToast();
-  const [settings, setSettings] = useState(boot.settings);
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const save = async (patch) => {
     setBusy(true);
     try {
-      const next = await call('settings.save', { ...settings, ...patch });
-      setSettings(next);
+      onSettings(await call('settings.save', patch)); // only what changed, so another admin's edit is never undone
       toast('Settings saved');
     } catch (err) {
       toast(err.message, 'bad');
@@ -1110,16 +1111,17 @@ function Controls({ boot, o, projectKey, refresh }) {
       <GateCard boot={boot} o={o} projectKey={projectKey} refresh={refresh} holdsPeople={settings.gateHoldsPeople} busy={busy} onHold={(v) => save({ gateHoldsPeople: v })} />
       <Card>
         <h3>When an agent changes something without a mandate</h3>
-        <div className="cs-checks cs-mt">
-          {[
-            ['flag', 'Flag it', 'Comment on the work item and notify the accountable person'],
-            ['observe', 'Observe only', 'Record it in the ledger, stay quiet'],
-          ].map(([v, label, help]) => (
-            <span key={v} className={`cs-check ${settings.mode === v ? 'on' : ''}`} style={{ flexDirection: 'column', alignItems: 'flex-start' }} role="radio" aria-checked={settings.mode === v} tabIndex={0} onClick={() => boot.isAdmin && save({ mode: v })}>
-              <b>{label}</b>
-              <span className="cs-faint">{help}</span>
-            </span>
-          ))}
+        <div className="cs-mt">
+          <Choice
+            label="When an agent changes something without a mandate"
+            value={settings.mode}
+            disabled={!boot.isAdmin || busy}
+            onChange={(mode) => mode !== settings.mode && save({ mode })}
+            options={[
+              ['flag', 'Flag it', 'Comment on the work item and notify the accountable person'],
+              ['observe', 'Observe only', 'Record it in the ledger, stay quiet'],
+            ]}
+          />
         </div>
       </Card>
       <Card>
@@ -1128,7 +1130,7 @@ function Controls({ boot, o, projectKey, refresh }) {
           <label className="cs-row">
             <input type="checkbox" checked={settings.requireSeparateApprover} disabled={!boot.isAdmin || busy} onChange={(e) => save({ requireSeparateApprover: e.target.checked })} />
             <span>
-              <b>Four-eyes rule:</b> the person operating an agent cannot countersign that agent’s own requests
+              <b>Four-eyes rule:</b> the person operating an agent cannot sign for it: not its requests, not its mandates, and not what it already did
             </span>
           </label>
           <label className="cs-row">

@@ -3,15 +3,16 @@
 // "rogue" bot change that bypasses the gateway, so every verdict type shows up.
 import { getProject, getCreateIssueTypes, createVersion, createIssue, getTransitions, transitionIssue, editIssue, assignIssue, linkIssues, searchIssues } from './jira.js';
 import { createMandate } from './mandates.js';
+import { getSettings } from './settings.js';
 import { agentPerform, agentFor } from './agentapi.js';
 import { recordBypass } from './gateway.js';
 import { normalizeIssue } from './ledger.js';
 import { getIssue } from './jira.js';
-import { GatewayError } from './gateway.js';
 import { keys, set, del } from './store.js';
-import { DAY } from './util.js';
+import { DAY, GatewayError, projectOf } from './util.js';
 
 export const DEMO_AGENT = 'release-bot (demo)';
+const DEMO_LABEL = 'countersign-demo';
 
 const STORIES = [
   { summary: 'Rotate the payment gateway API keys before release 2.4', description: 'Security runbook step 4.' },
@@ -23,6 +24,8 @@ const STORIES = [
 export const DEMO_STEPS = ['setup', 'mandate', 'agent', 'rogue', 'human'];
 
 export async function runDemoStep(step, state, user, cloudId) {
+  // The browser carries the state between steps, so it is checked like any other input.
+  if ((state.issues || []).some((key) => projectOf(key) !== state.projectKey)) throw new GatewayError('Those are not demo work items');
   switch (step) {
     case 'setup':
       return setup(state, user);
@@ -40,6 +43,9 @@ export async function runDemoStep(step, state, user, cloudId) {
 }
 
 async function setup(state, user) {
+  if ((await getSettings()).requireSeparateApprover) {
+    throw new GatewayError('The four-eyes rule is on, and in this demo you sign for an agent you operate. A Jira admin can turn the rule off under Controls while you try it.');
+  }
   const project = await getProject(state.projectKey, 'user');
   const types = await getCreateIssueTypes(project.key);
   const type =
@@ -59,7 +65,7 @@ async function setup(state, user) {
       project: { key: project.key },
       summary: s.summary,
       issuetype: { id: String(type.id) },
-      labels: ['countersign-demo'],
+      labels: [DEMO_LABEL],
     };
     if (version) fields.fixVersions = [{ id: String(version.id) }];
     let created;
@@ -163,7 +169,8 @@ async function agentWork(state, user, cloudId) {
 
 async function rogue(state, user) {
   const key = state.issues[3];
-  const issue = normalizeIssue(await getIssue(key, 'app'));
+  const issue = normalizeIssue(await getIssue(key, 'user'));
+  if (!issue.labels.includes(DEMO_LABEL)) throw new GatewayError(`${key} is not a demo work item`);
   const agent = agentFor(user, 'nightly-cleanup-bot (demo)', 'direct');
   await recordBypass({
     issue,
@@ -181,7 +188,7 @@ async function rogue(state, user) {
 // Lets the rogue script try to close a demo work item with a direct API call. With the workflow gate on that
 // transition Jira refuses it; without the gate the move goes through and is flagged for review.
 export async function tryGate(projectKey, user) {
-  const open = await searchIssues(`project = "${projectKey}" AND labels = "countersign-demo" AND statusCategory != Done ORDER BY created DESC`, { max: 20 });
+  const open = await searchIssues(`project = "${projectKey}" AND labels = "${DEMO_LABEL}" AND statusCategory != Done ORDER BY created DESC`, { max: 20 });
   const pick = open[0] ? normalizeIssue(open[0]) : null;
   if (!pick) throw new GatewayError('Run the demo first, so there is a demo work item to try this on');
   const t = (await getTransitions(pick.key, 'app')).find((x) => x.to?.statusCategory?.key === 'done');

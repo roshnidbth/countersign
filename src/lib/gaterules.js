@@ -52,8 +52,8 @@ export function gateDecision({ actor, change, pass = null, mandates = [], pauses
 }
 
 export function stopMessage({ agentName, change, approver, duplicate }) {
-  const who = approver?.displayName || 'A project admin';
-  return `Countersign stopped this: ${agentName} has no mandate to move ${change.issueKey} to ${change.to}. ${
-    duplicate ? `${who} was already asked to sign for it.` : `${who} has been asked to sign for it.`
-  }`;
+  const next = approver?.displayName
+    ? `${approver.displayName} ${duplicate ? 'was already' : 'has been'} asked to sign for it.`
+    : 'It now waits for a signature from someone who could make this change.';
+  return `Countersign stopped this: ${agentName} has no mandate to move ${change.issueKey} to ${change.to}. ${next}`;
 }

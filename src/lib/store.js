@@ -12,10 +12,11 @@
 //   gate:{PROJECT}                    where and when the workflow gate was last seen working
 //   pass:{ISSUE}                      short-lived pass: Countersign is about to make a signed move
 //   a:{PROJECT}:{agentSlug}           known agent registry
-//   e:{ts}:{id}                       Countersign's own audit trail (grants, approvals, revocations)
+//   l:{PROJECT}:{newest first}:{id}   Countersign's own audit trail (grants, approvals, revocations)
+//   e:{ts}:{id}                       the same, as written before version 2.12
 //   cache:{name}                      short-lived caches
 import { kvs, WhereConditions } from '@forge/kvs';
-import { padTs } from './util.js';
+import { padTs, padNewestFirst } from './util.js';
 
 export const keys = {
   settings: () => 'settings',
@@ -38,8 +39,9 @@ export const keys = {
   attempt: (issue) => `attempt:${issue}`,
   agent: (project, agentSlug) => `a:${project}:${agentSlug}`,
   agentPrefix: (project) => (project ? `a:${project}:` : 'a:'),
-  audit: (ts, id) => `e:${padTs(ts)}:${id}`,
-  auditPrefix: () => 'e:',
+  audit: (project, ts, id) => `l:${project || '-'}:${padNewestFirst(ts)}:${id}`,
+  auditPrefix: (project) => `l:${project || '-'}:`,
+  oldAuditPrefix: () => 'e:',
   cache: (name) => `cache:${name}`,
 };
 
@@ -96,8 +98,4 @@ export async function cached(name, ttlMs, compute) {
     console.warn('cache write failed', name, err.message);
   }
   return value;
-}
-
-export async function bust(name) {
-  await del(keys.cache(name));
 }

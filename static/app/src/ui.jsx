@@ -60,12 +60,55 @@ export function Logo({ size = 40 }) {
 
 // ---------- primitives ----------
 
-export function Button({ children, appearance = '', small, icon, loading, ...rest }) {
+export function Button({ children, appearance = '', small, icon, loading, disabled, ...rest }) {
   return (
-    <button className={`cs-btn ${appearance} ${small ? 'small' : ''}`} disabled={loading || rest.disabled} {...rest}>
+    <button className={`cs-btn ${appearance} ${small ? 'small' : ''}`} disabled={Boolean(loading || disabled)} aria-busy={loading || undefined} {...rest}>
       {loading ? <span className="cs-spinner small" /> : icon ? <Icon name={icon} size={small ? 14 : 16} /> : null}
       {children}
     </button>
+  );
+}
+
+// Makes a chip behave like the control it looks like: click it, or press Enter or Space.
+export function pressable(fn) {
+  return {
+    tabIndex: 0,
+    onClick: fn,
+    onKeyDown: (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      fn(e);
+    },
+  };
+}
+
+// One choice out of a few, as chips. `options` are [value, label, help]. Arrow keys move the choice, as in any radio group.
+export function Choice({ label, options, value, onChange, disabled = false }) {
+  const onKeyDown = (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (disabled || !step) return;
+    e.preventDefault();
+    const next = (options.findIndex(([v]) => v === value) + step + options.length) % options.length;
+    onChange(options[next][0]);
+    e.currentTarget.children[next].focus();
+  };
+  return (
+    <div className="cs-checks" role="radiogroup" aria-label={label} onKeyDown={onKeyDown}>
+      {options.map(([v, text, help]) => (
+        <span
+          key={v}
+          className={`cs-check ${value === v ? 'on' : ''} ${help ? 'tall' : ''}`}
+          role="radio"
+          aria-checked={value === v}
+          aria-disabled={disabled || undefined}
+          {...pressable(() => !disabled && onChange(v))}
+          tabIndex={value === v ? 0 : -1}
+        >
+          {help ? <b>{text}</b> : text}
+          {help ? <span className="cs-faint">{help}</span> : null}
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -288,14 +331,29 @@ export function Tabs({ tabs, value, onChange }) {
 }
 
 export function Dialog({ title, icon, children, footer, onClose, width }) {
+  const box = useRef(null);
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose?.();
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose?.();
+      if (e.key !== 'Tab' || !box.current) return;
+      const stops = [...box.current.querySelectorAll('button:not(:disabled), input, select, textarea, a[href], [tabindex="0"]')];
+      const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+      if (document.activeElement !== edge && document.activeElement !== box.current) return;
+      e.preventDefault();
+      (e.shiftKey ? stops[stops.length - 1] : stops[0])?.focus();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+  // Keyboard focus moves into the dialog, and back to where it was afterwards.
+  useEffect(() => {
+    const before = document.activeElement;
+    box.current?.focus();
+    return () => before?.focus?.();
+  }, []);
   return (
     <div className="cs-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
-      <div className="cs-dialog" role="dialog" aria-modal="true" aria-label={title} style={width ? { maxWidth: width } : null}>
+      <div className="cs-dialog" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} style={width ? { maxWidth: width } : null}>
         <header>
           {icon ? <Icon name={icon} size={22} color="var(--cs-ink-purple)" /> : null}
           <h3>{title}</h3>

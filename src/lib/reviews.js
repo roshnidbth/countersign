@@ -2,10 +2,11 @@
 import { keys, set, get, del } from './store.js';
 import { recordAudit } from './audit.js';
 import { getTransitions, transitionIssue, editIssue, assignIssue, myIssuePermissions } from './jira.js';
+import { cannotReview, NEEDS } from './signrules.js';
 import { issueLedger } from './ledger.js';
-import { describeChange } from './engine.js';
-import { GatewayError } from './gateway.js';
-import { same, clampText } from './util.js';
+import { getSettings } from './settings.js';
+import { describeChange, needsReview } from './engine.js';
+import { same, clampText, GatewayError } from './util.js';
 
 export function canRevert(entry) {
   if (!entry) return false;
@@ -61,12 +62,12 @@ export async function reviewChange({ issueKey, changeId, decision, note }, by) {
   const ledger = await issueLedger(issueKey);
   const entry = ledger.entries.find((e) => e.id === changeId);
   if (!entry) throw new GatewayError('That change is no longer in the work item history');
-  const perms = await myIssuePermissions(issueKey, ['EDIT_ISSUES', 'TRANSITION_ISSUES']);
-  if (!perms.EDIT_ISSUES && !perms.TRANSITION_ISSUES) {
-    throw new GatewayError('You need edit permission on this work item to review agent changes');
-  }
   const existing = await get(keys.review(entry.projectKey, entry.issueKey, entry.id));
   if (existing) return existing;
+  if (!needsReview(entry)) throw new GatewayError('A person already answered for this change');
+  const [permissions, settings] = await Promise.all([myIssuePermissions(issueKey, Object.values(NEEDS)), getSettings()]);
+  const problem = cannotReview({ entry, decision, personId: by.accountId, permissions, fourEyes: settings.requireSeparateApprover });
+  if (problem) throw new GatewayError(problem);
   let detail = null;
   if (decision === 'reverted') {
     if (!canRevert(entry)) throw new GatewayError('This change cannot be reverted automatically; edit it in Jira instead');

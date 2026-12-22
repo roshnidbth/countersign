@@ -22,6 +22,12 @@ export function delegateAgentId(accountId, agentName) {
   return `delegate:${accountId || 'unknown'}:${slug(agentName || 'agent')}`;
 }
 
+// The account that operates a delegate agent. Account IDs can contain a colon; the agent's name never does.
+export function operatorOf(agentId) {
+  const id = String(agentId || '');
+  return id.startsWith('delegate:') ? id.slice('delegate:'.length, id.lastIndexOf(':')) : null;
+}
+
 export function agentKindLabel(kind) {
   switch (kind) {
     case 'automation':

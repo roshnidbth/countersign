@@ -8,16 +8,20 @@ export async function recordAudit(event) {
   const id = uid('E');
   const value = { id, ts, ...event };
   try {
-    await set(keys.audit(ts, id), value);
+    await set(keys.audit(event.projectKey, ts, id), value);
   } catch (err) {
     console.warn('audit write failed', err.message);
   }
   return value;
 }
 
-export async function listAudit({ projectKey, max = 200 } = {}) {
-  const rows = await list(keys.auditPrefix(), 2000);
-  const values = rows.map((r) => r.value).filter((e) => !projectKey || e.projectKey === projectKey);
+// The newest entries of one project's trail.
+export async function listAudit({ projectKey, max = 200 }) {
+  const values = (await list(keys.auditPrefix(projectKey), max)).map((r) => r.value);
+  if (values.length < max) {
+    const old = (await list(keys.oldAuditPrefix(), 2000)).map((r) => r.value);
+    values.push(...old.filter((e) => e.projectKey === projectKey));
+  }
   return values.sort((a, b) => b.ts - a.ts).slice(0, max);
 }
 

@@ -14,7 +14,7 @@ import {
   needsReview,
 } from './engine.js';
 import { agentAttributions } from './attribution.js';
-import { DAY } from './util.js';
+import { DAY, GatewayError, isProjectKey } from './util.js';
 
 export function normalizeIssue(raw) {
   const f = raw.fields || {};
@@ -107,7 +107,8 @@ function gatewayComments(issue, gateway) {
 
 // Ledger for every work item updated in the last `days` days (default 30).
 export async function projectLedger(projectKey, { days = 30, max = 100, jql, who = 'user', cloudId = null } = {}) {
-  const query = jql || `project = "${projectKey}" AND updated >= -${days}d ORDER BY updated DESC`;
+  if (!isProjectKey(projectKey)) throw new GatewayError('That is not a Jira project key');
+  const query = jql || `project = "${projectKey}" AND updated >= -${Math.max(1, Math.round(Number(days)) || 30)}d ORDER BY updated DESC`;
   const rawIssues = await searchIssues(query, { who, max });
   const issues = rawIssues.map(normalizeIssue);
   const ctx = await context();

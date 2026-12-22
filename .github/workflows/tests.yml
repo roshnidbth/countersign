@@ -10,7 +10,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Rules engine, gate, pause and suggestions
+      - run: npm ci
+      - name: Rules engine, gate, pause, suggestions and who may see or sign what
         run: npm test
       - name: Build the interface
         run: |

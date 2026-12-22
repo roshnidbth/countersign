@@ -197,6 +197,7 @@ a:hover { text-decoration: underline; }
 .cs-request { border: 1px solid var(--cs-border); border-left: 4px solid var(--cs-purple-bold); border-radius: var(--cs-radius); padding: 12px 14px; background: var(--cs-raised); }
 .cs-request .quote { margin: 8px 0; padding: 8px 10px; background: var(--cs-sunken); border-radius: 6px; color: var(--cs-subtle); font-style: italic; }
 .cs-request .quote.plain { font-style: normal; }
+.cs-fulltext { margin-top: 4px; padding: 8px 10px; max-height: 220px; overflow: auto; border: 1px solid var(--cs-border); border-left: 3px solid var(--cs-ink-purple); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cs-request .why { font-size: 12px; color: var(--cs-subtlest); }
 
 /* ---------- before you sign ---------- */
@@ -243,6 +244,10 @@ a:hover { text-decoration: underline; }
 }
 .cs-check.on { border-color: var(--cs-link); background: var(--cs-info-bg); color: var(--cs-info); }
 .cs-check.small { padding: 3px 8px; font-size: 13px; }
+.cs-check.tall { flex-direction: column; align-items: flex-start; }
+.cs-check[aria-disabled] { cursor: default; opacity: 0.75; }
+.cs-btn:focus-visible, .cs-check:focus-visible, .cs-tab:focus-visible, a:focus-visible, input[type='checkbox']:focus-visible { outline: 2px solid var(--cs-link); outline-offset: 2px; }
+.cs-dialog:focus { outline: none; }
 .cs-help { font-size: 12px; color: var(--cs-subtlest); }
 .cs-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 @media (max-width: 640px) { .cs-form-grid { grid-template-columns: 1fr; } }

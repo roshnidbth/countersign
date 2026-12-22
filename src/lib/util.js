@@ -13,6 +13,11 @@ export function padTs(ts) {
   return String(Math.max(0, Math.floor(ts))).padStart(15, '0');
 }
 
+// The same, newest first: storage only lists keys in ascending order.
+export function padNewestFirst(ts) {
+  return padTs(999999999999999 - Math.max(0, Math.floor(ts)));
+}
+
 export function slug(text) {
   return String(text || '')
     .toLowerCase()
@@ -41,6 +46,10 @@ export function toList(value) {
 
 export function isIssueKey(value) {
   return /^[A-Z][A-Z0-9_]+-\d+$/.test(String(value || '').trim().toUpperCase());
+}
+
+export function isProjectKey(value) {
+  return /^[A-Z][A-Z0-9_]+$/.test(String(value || ''));
 }
 
 export function projectOf(issueKey) {
@@ -82,6 +91,19 @@ export function adfPanel(panelType, paragraphs) {
     attrs: { panelType },
     content: paragraphs.map((p) => ({ type: 'paragraph', content: p.filter(Boolean) })),
   };
+}
+
+// An error whose text is written for the person or agent who caused it.
+export class GatewayError extends Error {
+  constructor(message) {
+    super(message);
+    this.userMessage = message;
+  }
+}
+
+// Atlassian shows people its own "Allow access" screen when it sees this error, so nothing may swallow it.
+export function needsConsent(err) {
+  return err?.name === 'NEEDS_AUTHENTICATION_ERR';
 }
 
 export function errorMessage(err) {

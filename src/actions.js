@@ -3,10 +3,12 @@
 import { agentCheck, agentPerform, agentRequest, operatorFrom } from './lib/agentapi.js';
 import { issueLedger, projectLedger, reviewQueue } from './lib/ledger.js';
 import { narrate, describeChange } from './lib/engine.js';
-import { listRequests, getRequest, describeRequest } from './lib/requests.js';
+import { listRequests, getRequest, describeRequest, withState } from './lib/requests.js';
 import { listReleases, releaseReport } from './lib/release.js';
 import { listValues, keys } from './lib/store.js';
-import { isIssueKey, projectOf, errorMessage, same } from './lib/util.js';
+import { asCaller, requireProject, sightOf } from './lib/access.js';
+import { alreadyThere } from './lib/gateway.js';
+import { isIssueKey, isProjectKey, projectOf, errorMessage, needsConsent, same, GatewayError } from './lib/util.js';
 
 function callerOf(payload, context) {
   const accountId =
@@ -15,7 +17,7 @@ function callerOf(payload, context) {
   const cloudId = payload?.context?.cloudId || (install.includes('/') ? install.split('/').pop() : null);
   // Rovo chat passes the calling agent's id; MCP clients do not.
   const viaRovo = Boolean(payload?.context?.agentId || payload?.context?.jira || payload?.context?.confluence);
-  return { accountId, cloudId, inProduct: viaRovo, viaRovo };
+  return { accountId, cloudId, viaRovo };
 }
 
 function channelOf(payload, caller) {
@@ -35,33 +37,31 @@ function projectKeyFrom(payload) {
   return issueKey && isIssueKey(issueKey) ? projectOf(issueKey) : null;
 }
 
-// Prefer the caller's own permissions; some MCP clients cannot act as the user yet, so fall back to the app.
-async function asCallerOrApp(fn) {
-  try {
-    return await fn('user');
-  } catch (err) {
-    if ([401, 403].includes(err?.status) || /consent|asUser|user context|authori/i.test(err?.message || '')) {
-      return fn('app');
-    }
-    throw err;
-  }
+// The project a tool was asked about. The key comes from an AI and ends up in a query, so its shape is checked first.
+function requiredProject(payload) {
+  const projectKey = projectKeyFrom(payload);
+  if (!projectKey) throw new GatewayError('Which project? Give a project key such as PROJ');
+  if (!isProjectKey(projectKey)) throw new GatewayError(`"${projectKey.slice(0, 40)}" is not a Jira project key like PROJ`);
+  return projectKey;
 }
 
 function fail(err) {
+  if (needsConsent(err)) throw err;
   const message = errorMessage(err);
   console.warn('action failed', message);
   return { status: 'error', message };
 }
 
+// Names of the inputs only: what people and agents write stays out of the logs.
 function logCall(name, payload, context) {
   try {
     console.log(
       `[countersign] ${name}`,
       JSON.stringify({
-        inputs: { ...payload, context: undefined },
-        productContext: payload?.context ? Object.keys(payload.context) : null,
-        contextKeys: context ? Object.keys(context) : null,
-        principal: context?.principal ? 'present' : 'absent',
+        action: payload?.action || null,
+        field: payload?.field || null,
+        inputs: Object.keys(payload || {}).filter((k) => k !== 'context'),
+        via: callerOf(payload, context).viaRovo ? 'rovo' : 'mcp',
       }),
     );
   } catch {
@@ -80,9 +80,12 @@ export async function csCheck(payload, context) {
       field: payload.field,
       value: payload.value,
       agentName: payload.agent,
-      operator: { ...operator, canUseAsUser: caller.inProduct },
+      operator,
       channel: channelOf(payload, caller),
     });
+    if (res.change.already) {
+      return { allowed: false, noChangeNeeded: true, summary: `Nothing to do: ${alreadyThere(res.issue, res.change)}.`, issueKey: res.issue.key };
+    }
     return {
       allowed: res.allowed,
       summary: res.allowed
@@ -114,7 +117,7 @@ export async function csPerform(payload, context) {
       value: payload.value,
       rationale: payload.rationale,
       agentName: payload.agent,
-      operator: { ...operator, canUseAsUser: caller.inProduct },
+      operator,
       channel: channelOf(payload, caller),
       cloudId: caller.cloudId,
     });
@@ -160,7 +163,7 @@ async function withOutcomes(stops) {
             : r.status === 'closed'
               ? `${by} closed the request, because the work item was already there`
               : r.status === 'pending'
-                ? `It is waiting for ${r.approver?.displayName || 'a project admin'} to decide`
+                ? `It is waiting for ${r.approver?.displayName || 'someone who could make this change'} to decide`
                 : 'Nobody decided on it in time';
       return { ...s, outcome };
     }),
@@ -172,8 +175,8 @@ export async function csProvenance(payload, context) {
   try {
     const issueKey = issueKeyFrom(payload);
     if (!issueKey || !isIssueKey(issueKey)) return { status: 'error', message: 'Give a work item key such as PROJ-123' };
-    const { cloudId } = callerOf(payload, context);
-    const ledger = await asCallerOrApp((who) => issueLedger(issueKey, { who, cloudId }));
+    const { cloudId, accountId } = callerOf(payload, context);
+    const ledger = await asCaller(accountId, { issueKey }, (who) => issueLedger(issueKey, { who, cloudId }));
     const s = ledger.summary;
     return {
       issueKey,
@@ -195,13 +198,15 @@ export async function csProvenance(payload, context) {
 export async function csFindings(payload, context) {
   logCall('findings', payload, context);
   try {
-    const projectKey = projectKeyFrom(payload);
-    if (!projectKey) return { status: 'error', message: 'Which project? Give a project key such as PROJ' };
-    const days = Math.min(90, Math.max(1, Number(payload?.days) || 7));
-    const { cloudId } = callerOf(payload, context);
-    const ledger = await asCallerOrApp((who) => projectLedger(projectKey, { days, max: 100, who, cloudId }));
+    const projectKey = requiredProject(payload);
+    const days = Math.min(90, Math.max(1, Math.round(Number(payload?.days)) || 7));
+    const { cloudId, accountId } = callerOf(payload, context);
+    const { ledger, canSee } = await asCaller(accountId, { projectKey }, async (who) => {
+      const found = await projectLedger(projectKey, { days, max: 100, who, cloudId });
+      return { ledger: found, canSee: await sightOf(found.records.stops, found.issues.map((i) => i.key), who) };
+    });
     const queue = reviewQueue(ledger.entries);
-    const stopped = ledger.records.stops.filter((s) => s.kind !== 'held' && s.ts >= Date.now() - days * 86400000).sort((a, b) => b.ts - a.ts);
+    const stopped = ledger.records.stops.filter((s) => canSee(s) && s.kind !== 'held' && s.ts >= Date.now() - days * 86400000).sort((a, b) => b.ts - a.ts);
     return {
       projectKey,
       days,
@@ -233,9 +238,9 @@ export async function csFindings(payload, context) {
 export async function csRelease(payload, context) {
   logCall('release', payload, context);
   try {
-    const projectKey = projectKeyFrom(payload);
-    if (!projectKey) return { status: 'error', message: 'Which project? Give a project key such as PROJ' };
-    const releases = await listReleases(projectKey);
+    const projectKey = requiredProject(payload);
+    const { cloudId, accountId } = callerOf(payload, context);
+    const releases = await asCaller(accountId, { projectKey }, (who) => listReleases(projectKey, who));
     if (!releases.length) return { status: 'error', message: `${projectKey} has no releases (fix versions)` };
     const wanted = String(payload?.version || '').trim();
     const version =
@@ -243,7 +248,7 @@ export async function csRelease(payload, context) {
       releases.find((v) => wanted && v.name.toLowerCase().includes(wanted.toLowerCase())) ||
       releases.find((v) => !v.released) ||
       releases[0];
-    const report = await releaseReport(projectKey, version.id, callerOf(payload, context).cloudId);
+    const report = await asCaller(accountId, { projectKey }, (who) => releaseReport(projectKey, version.id, cloudId, who));
     return {
       release: version.name,
       readyToShip: report.ready,
@@ -263,13 +268,31 @@ export async function csRelease(payload, context) {
   }
 }
 
+// The requests on work items this person can see, project by project.
+async function visibleTo(accountId, requests) {
+  const byProject = new Map();
+  for (const r of requests) byProject.set(r.projectKey, [...(byProject.get(r.projectKey) || []), r]);
+  const seen = await Promise.all(
+    [...byProject].slice(0, 40).map(([projectKey, rows]) =>
+      asCaller(accountId, { projectKey }, async (who) => rows.filter(await sightOf(rows, [], who))).catch((err) => {
+        if (err instanceof GatewayError) return []; // a project they cannot see
+        throw err;
+      }),
+    ),
+  );
+  return seen.flat().sort((a, b) => b.createdAt - a.createdAt);
+}
+
 export async function csPending(payload, context) {
   logCall('pending', payload, context);
   try {
-    const projectKey = projectKeyFrom(payload);
-    const requests = projectKey
+    const { accountId } = callerOf(payload, context);
+    const projectKey = projectKeyFrom(payload) ? requiredProject(payload) : null;
+    if (projectKey) await requireProject(projectKey, { accountId });
+    const all = projectKey
       ? await listRequests(projectKey, { status: 'pending' })
-      : (await listValues(keys.requestPrefix(), 500)).filter((r) => r.status === 'pending');
+      : (await listValues(keys.requestPrefix(), 500)).map((r) => withState(r)).filter((r) => r.status === 'pending');
+    const requests = await visibleTo(accountId, all);
     return {
       pending: requests.length,
       requests: requests.slice(0, 20).map((r) => ({

@@ -4,21 +4,22 @@ import { getVersions, siteBaseUrl, browseUrl } from './jira.js';
 import { projectLedger } from './ledger.js';
 import { needsReview, VERDICT, describeChange } from './engine.js';
 import { recordAudit } from './audit.js';
-import { GatewayError } from './gateway.js';
+import { GatewayError } from './util.js';
 
-export async function listReleases(projectKey) {
-  const versions = await getVersions(projectKey);
+export async function listReleases(projectKey, who = 'user') {
+  const versions = await getVersions(projectKey, who);
   return versions.filter((v) => !v.archived).reverse();
 }
 
-export async function releaseReport(projectKey, versionId, cloudId = null) {
-  const versions = await getVersions(projectKey);
+export async function releaseReport(projectKey, versionId, cloudId = null, who = 'user') {
+  const versions = await getVersions(projectKey, who);
   const version = versions.find((v) => String(v.id) === String(versionId));
   if (!version) throw new GatewayError('Release not found');
   const ledger = await projectLedger(projectKey, {
     jql: `project = "${projectKey}" AND fixVersion = ${Number(version.id)} ORDER BY key ASC`,
     max: 200,
     cloudId,
+    who,
   });
   const byIssue = new Map(ledger.issues.map((i) => [i.key, { issue: i, entries: [] }]));
   for (const e of ledger.entries) byIssue.get(e.issueKey)?.entries.push(e);

@@ -9,9 +9,11 @@ import {
   Lozenge,
   VerdictLozenge,
   Dialog,
+  Choice,
+  pressable,
   useToast,
 } from './ui.jsx';
-import { CHANNEL_LABEL, dayLabel, clock, describeChange, describeRequest, verbForKey, timeAgo, timeLeft, fullDate } from './format.js';
+import { CHANNEL_LABEL, dayLabel, clock, describeChange, describeRequest, fullText, verbForKey, timeAgo, timeLeft, fullDate } from './format.js';
 
 // ---------- chain of custody timeline ----------
 
@@ -287,12 +289,18 @@ export function RequestCard({ r, onDecided, compact = false, paused = false }) {
         wants to <b>{describeRequest(r)}</b>
         {!compact && r.issueSummary ? <span className="cs-muted"> · {r.issueSummary}</span> : null}
       </div>
+      {fullText(r) ? (
+        <div className="cs-mt-s">
+          <div className="cs-label">{r.action === 'comment' ? 'The comment, word for word' : `The new ${r.field}`}</div>
+          <div className="cs-fulltext" tabIndex={0}>{fullText(r)}</div>
+        </div>
+      ) : null}
       <div className={r.channel === 'gate' ? 'quote plain' : 'quote'}>{r.channel === 'gate' ? r.rationale : `“${r.rationale}”`}</div>
       <div className="why">
         <Icon name="sparkle" size={12} /> {r.approver?.displayName ? `Routed to ${r.approver.displayName}` : ''}
         {r.approver?.teams?.length ? ` (${r.approver.teams.join(', ')})` : ''}
         {r.approver?.displayName ? ': ' : ''}
-        {r.approver?.why || 'Any project admin can decide'}
+        {r.approver?.why || 'Anyone who could make this change can decide'}
         {' · '}
         {CHANNEL_LABEL[r.channel] || r.channel} · {timeAgo(r.createdAt)}
         {r.blockedBecause && !compact ? ` · blocked because ${r.blockedBecause.replace(/^./, (c) => c.toLowerCase())}` : ''}
@@ -300,17 +308,23 @@ export function RequestCard({ r, onDecided, compact = false, paused = false }) {
       {pending ? <Brief items={r.brief} /> : null}
       {pending ? (
         <>
+          {r.cannotSign && !already ? (
+            <div className="cs-mt-s cs-muted">
+              <Icon name="eye" size={14} /> {r.cannotSign}
+            </div>
+          ) : null}
           {showOptions && !already ? (
-            <div className="cs-checks cs-mt-s" role="radiogroup" aria-label="Countersign scope">
-              {[
-                ['once', 'Just this once'],
-                ['issue', `${r.issueKey} for 7 days`],
-                ['project', `All of ${r.projectKey} for 7 days`],
-              ].map(([v, label]) => (
-                <span key={v} className={`cs-check ${scope === v ? 'on' : ''}`} role="radio" aria-checked={scope === v} tabIndex={0} onClick={() => setScope(v)} onKeyDown={(ev) => ev.key === 'Enter' && setScope(v)}>
-                  {label}
-                </span>
-              ))}
+            <div className="cs-mt-s">
+              <Choice
+                label="How far this signature reaches"
+                value={scope}
+                onChange={setScope}
+                options={[
+                  ['once', 'Just this once'],
+                  ['issue', `${r.issueKey} for 7 days`],
+                  ['project', `All of ${r.projectKey} for 7 days`],
+                ]}
+              />
             </div>
           ) : null}
           <div className="cs-row cs-mt-s">
@@ -320,13 +334,13 @@ export function RequestCard({ r, onDecided, compact = false, paused = false }) {
               </Button>
             ) : (
               <>
-                <Button appearance="success" icon="pen" small={compact} loading={busy === 'approve'} disabled={!!busy || paused} title={paused ? 'Resume agents to countersign' : undefined} onClick={() => decide('approve')}>
+                <Button appearance="success" icon="pen" small={compact} loading={busy === 'approve'} disabled={!!busy || paused || Boolean(r.cannotSign)} title={paused ? 'Resume agents to countersign' : r.cannotSign || undefined} onClick={() => decide('approve')}>
                   Countersign{scope === 'once' ? '' : scope === 'issue' ? ' for 7 days' : ' project-wide'}
                 </Button>
                 <Button icon="x" small={compact} loading={busy === 'deny'} disabled={!!busy} onClick={() => decide('deny')}>
                   Decline
                 </Button>
-                {paused ? null : (
+                {paused || r.cannotSign ? null : (
                   <Button appearance="link" small onClick={() => setShowOptions((s) => !s)}>
                     {showOptions ? 'Fewer options' : 'Scope…'}
                   </Button>
@@ -534,7 +548,7 @@ function Chips({ options, value, onToggle, label }) {
   return (
     <div className="cs-checks" role="group" aria-label={label}>
       {options.map(([v, text]) => (
-        <span key={v} className={`cs-check small ${value.includes(v) ? 'on' : ''}`} role="checkbox" aria-checked={value.includes(v)} tabIndex={0} onClick={() => onToggle(v)} onKeyDown={(e) => e.key === 'Enter' && onToggle(v)}>
+        <span key={v} className={`cs-check small ${value.includes(v) ? 'on' : ''}`} role="checkbox" aria-checked={value.includes(v)} {...pressable(() => onToggle(v))}>
           {value.includes(v) ? <Icon name="check" size={12} /> : null}
           {text}
         </span>
@@ -635,15 +649,14 @@ export function MandateDialog({ projectKey, issueKey, agents = [], projectStatus
                 key={t.id}
                 className={`cs-check small ${template === t.id ? 'on' : ''}`}
                 role="button"
-                tabIndex={0}
-                onClick={() => {
+                aria-pressed={template === t.id}
+                {...pressable(() => {
                   setTemplate(t.id);
                   setCaps(t.caps);
                   setStatuses(t.statuses);
                   setFields(t.fields);
                   setDays(t.days);
-                }}
-                onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.click()}
+                })}
               >
                 {t.label}
               </span>
@@ -654,7 +667,7 @@ export function MandateDialog({ projectKey, issueKey, agents = [], projectStatus
           <span className="cs-label">May</span>
           <div className="cs-checks">
             {CAPS.map(([c, label]) => (
-              <span key={c} className={`cs-check ${caps.includes(c) ? 'on' : ''}`} role="checkbox" aria-checked={caps.includes(c)} tabIndex={0} onClick={() => toggle(c)} onKeyDown={(e) => e.key === 'Enter' && toggle(c)}>
+              <span key={c} className={`cs-check ${caps.includes(c) ? 'on' : ''}`} role="checkbox" aria-checked={caps.includes(c)} {...pressable(() => toggle(c))}>
                 {caps.includes(c) ? <Icon name="check" size={14} /> : null}
                 {label}
               </span>

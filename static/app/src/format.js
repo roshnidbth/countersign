@@ -100,16 +100,22 @@ export function verbForKey(verb) {
   return `${bare}${/^(moved|assigned|unassigned|created|tried to move)$/.test(bare) ? '' : ' on'}`;
 }
 
+// Text the signer is putting their name to that does not fit in a sentence. It is shown in full.
+export function fullText(r) {
+  const text = String(r.value ?? '');
+  return r.action === 'comment' || (r.action === 'edit' && text.length > 80) ? text : '';
+}
+
 export function describeRequest(r) {
   switch (r.action) {
     case 'transition':
       return `move ${r.issueKey} to ${r.to || r.value}`;
     case 'assign':
-      return r.value ? `assign ${r.issueKey} to ${r.value}` : `unassign ${r.issueKey}`;
+      return r.to || r.value ? `assign ${r.issueKey} to ${r.to || r.value}` : `unassign ${r.issueKey}`;
     case 'comment':
       return `comment on ${r.issueKey}`;
     case 'edit':
-      return `set ${r.field} on ${r.issueKey} to “${r.value}”`;
+      return fullText(r) ? `change ${r.field} on ${r.issueKey}` : `set ${r.field} on ${r.issueKey} to “${r.value}”`;
     default:
       return `change ${r.issueKey}`;
   }
