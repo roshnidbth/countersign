@@ -86,6 +86,7 @@ a:hover { text-decoration: underline; }
 .cs-grid.kpis { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .cs-grid.two { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 @media (max-width: 900px) { .cs-grid.two { grid-template-columns: 1fr; } }
+.cs-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .cs-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .cs-row.between { justify-content: space-between; }
 .cs-stack { display: flex; flex-direction: column; gap: 12px; }

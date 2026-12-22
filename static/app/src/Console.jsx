@@ -22,7 +22,7 @@ import {
   VerdictLozenge,
 } from './ui.jsx';
 import { Timeline, RequestCard, MandateRow, ReviewActions, openGrantModal } from './components.jsx';
-import { KIND_LABEL, CHANNEL_LABEL, timeAgo, describeChange, fullDate } from './format.js';
+import { KIND_LABEL, timeAgo, describeChange, verbForKey, fullDate } from './format.js';
 
 function remembered() {
   try {
@@ -32,13 +32,13 @@ function remembered() {
   }
 }
 
-export function Console({ boot, initialProject, adminMode }) {
+export function Console({ boot, initialProject }) {
   const projects = boot.projects || [];
   const saved = remembered();
   const [projectKey, setProjectKey] = useState(
     initialProject || (saved && projects.some((p) => p.key === saved) ? saved : projects[0]?.key) || '',
   );
-  const [tab, setTab] = useState(adminMode ? 'settings' : 'overview');
+  const [tab, setTab] = useState('overview');
   const [tick, setTick] = useState(0);
   useEffect(() => {
     try {
@@ -134,7 +134,7 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
             {s.needsReview
               ? `${s.needsReview} agent change${s.needsReview === 1 ? '' : 's'} went through with nobody’s sign-off. `
               : s.agentChanges
-                ? 'Every agent change was countersigned or covered by a mandate. '
+                ? 'Every agent change was countersigned, covered by a mandate, or made with a person in the chat. '
                 : 'When automations, apps or AI agents start changing work here, Countersign shows who authorized each change. '}
             {o.pending.length ? `${o.pending.length} request${o.pending.length === 1 ? ' is' : 's are'} waiting for a countersign.` : ''}
           </p>
@@ -172,94 +172,104 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
 
       <div className="cs-grid kpis">
         <Kpi label="Agent changes" value={s.agentChanges} hint={`${s.total} changes in total`} />
-        <Kpi label="Authorized by a person" value={s.authorized} tone="good" hint={`${s.counts.countersigned} countersigned · ${s.counts.mandated} mandated${s.counts.supervised ? ` · ${s.counts.supervised} in a chat` : ''}`} />
+        <Kpi label="Authorized by a person" value={s.authorized} tone="good" hint={authorizedHint(s.counts)} />
         <Kpi label="No human sign-off" value={s.needsReview} tone={s.needsReview ? 'bad' : ''} hint={`${s.reviewed} already reviewed`} />
         <Kpi label="Awaiting countersign" value={o.pending.length} tone={o.pending.length ? 'purple' : ''} hint="agents asked first" />
         <Kpi label="Active mandates" value={o.activeMandates} hint="human signatures in force" />
       </div>
 
       <div className="cs-grid two">
-        <Card>
-          <div className="cs-row between">
-            <div>
-              <h3>Who changed {projectKey}, day by day</h3>
-              <p className="cs-sub">Last 14 days</p>
+        <div className="cs-column">
+          <Card>
+            <h3>Latest agent activity</h3>
+            <p className="cs-sub">Each change, and the person behind it</p>
+            <div className="cs-mt">
+              {o.recentAgentChanges.length ? (
+                <Timeline entries={o.recentAgentChanges} showIssue compact onChanged={refresh} />
+              ) : (
+                <p className="cs-muted">Nothing yet.</p>
+              )}
             </div>
-          </div>
-          <div className="cs-mt">
-            <Bars series={s.series} />
-          </div>
-        </Card>
-        <Card>
-          <h3>Agents at work</h3>
-          <p className="cs-sub">Trust = share of an agent’s changes a person authorized</p>
-          <div className="cs-mt">
-            {s.agents.length ? (
-              s.agents.slice(0, 6).map((a) => (
-                <div key={a.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--cs-border)' }}>
-                  <div className="cs-row">
-                    <Avatar name={a.name} kind={a.kind} small />
-                    <span className="cs-strong cs-ellipsis" style={{ maxWidth: 180 }}>
-                      {a.name}
-                    </span>
-                    <span className="cs-tag">{KIND_LABEL[a.kind] || 'Agent'}</span>
-                    <span className="cs-spacer" />
-                    <span className={a.trust >= 90 ? 'cs-strong' : ''} style={{ color: a.trust >= 90 ? 'var(--cs-ok)' : a.trust >= 60 ? 'var(--cs-warn)' : 'var(--cs-bad)' }}>
-                      {a.trust}%
-                    </span>
-                  </div>
-                  <div className="cs-mt-s">
-                    <TrustBar authorized={a.authorized} unauthorized={a.unauthorized} />
-                  </div>
-                  <div className="cs-faint cs-mt-s">
-                    {a.total} change{a.total === 1 ? '' : 's'} on {a.issues} work item{a.issues === 1 ? '' : 's'} · last {timeAgo(a.lastSeen)}
-                  </div>
-                </div>
-              ))
-            ) : (
-              <p className="cs-muted">No agent activity yet.</p>
-            )}
-          </div>
-        </Card>
-      </div>
-
-      <div className="cs-grid two">
-        <Card>
-          <h3>Latest agent activity</h3>
-          <p className="cs-sub">Each change, and the person behind it</p>
-          <div className="cs-mt">
-            {o.recentAgentChanges.length ? (
-              <Timeline entries={o.recentAgentChanges} showIssue compact onChanged={refresh} />
-            ) : (
-              <p className="cs-muted">Nothing yet.</p>
-            )}
-          </div>
-        </Card>
-        <Card>
-          <h3>Signatures</h3>
-          <p className="cs-sub">Countersign’s own audit trail: who granted, approved, declined and reviewed</p>
-          <div className="cs-mt">
-            {o.audit.length ? (
-              o.audit.map((a) => (
-                <div key={a.id} className="cs-mini">
-                  <Icon name={a.type.includes('denied') || a.type.includes('revoked') ? 'x' : a.type.includes('request.created') ? 'clock' : 'pen'} size={16} color="var(--cs-ink-purple)" />
-                  <div>
-                    <b>{a.byName}</b> {AUDIT_VERB[a.type] || a.type} <span className="cs-muted">{a.subject}</span>
-                    <div className="cs-faint">
-                      {timeAgo(a.ts)}
-                      {a.detail ? ` · ${a.detail}` : ''}
+          </Card>
+          <Card>
+            <div className="cs-row between">
+              <div>
+                <h3>Who changed {projectKey}, day by day</h3>
+                <p className="cs-sub">Last 14 days</p>
+              </div>
+            </div>
+            <div className="cs-mt">
+              <Bars series={s.series} />
+            </div>
+          </Card>
+        </div>
+        <div className="cs-column">
+          <Card>
+            <h3>Agents at work</h3>
+            <p className="cs-sub">Trust = share of an agent’s changes a person authorized</p>
+            <div className="cs-mt">
+              {s.agents.length ? (
+                s.agents.slice(0, 6).map((a) => (
+                  <div key={a.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--cs-border)' }}>
+                    <div className="cs-row">
+                      <Avatar name={a.name} kind={a.kind} small />
+                      <span className="cs-strong cs-ellipsis" style={{ maxWidth: 180 }}>
+                        {a.name}
+                      </span>
+                      <span className="cs-tag">{KIND_LABEL[a.kind] || 'Agent'}</span>
+                      <span className="cs-spacer" />
+                      <span className={a.trust >= 90 ? 'cs-strong' : ''} style={{ color: a.trust >= 90 ? 'var(--cs-ok)' : a.trust >= 60 ? 'var(--cs-warn)' : 'var(--cs-bad)' }}>
+                        {a.trust}%
+                      </span>
+                    </div>
+                    <div className="cs-mt-s">
+                      <TrustBar authorized={a.authorized} unauthorized={a.unauthorized} />
+                    </div>
+                    <div className="cs-faint cs-mt-s">
+                      {a.total} change{a.total === 1 ? '' : 's'} on {a.issues} work item{a.issues === 1 ? '' : 's'} · last {timeAgo(a.lastSeen)}
                     </div>
                   </div>
-                </div>
-              ))
-            ) : (
-              <p className="cs-muted">No signatures yet.</p>
-            )}
-          </div>
-        </Card>
+                ))
+              ) : (
+                <p className="cs-muted">No agent activity yet.</p>
+              )}
+            </div>
+          </Card>
+          <Card>
+            <h3>Signatures</h3>
+            <p className="cs-sub">Countersign’s own audit trail: who granted, approved, declined and reviewed</p>
+            <div className="cs-mt">
+              {o.audit.length ? (
+                o.audit.map((a) => (
+                  <div key={a.id} className="cs-mini">
+                    <Icon name={a.type.includes('denied') || a.type.includes('revoked') ? 'x' : a.type.includes('request.created') ? 'clock' : 'pen'} size={16} color="var(--cs-ink-purple)" />
+                    <div>
+                      <b>{a.byName}</b> {AUDIT_VERB[a.type] || a.type} <span className="cs-muted">{a.subject}</span>
+                      <div className="cs-faint">
+                        {timeAgo(a.ts)}
+                        {a.detail ? ` · ${a.detail}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <p className="cs-muted">No signatures yet.</p>
+              )}
+            </div>
+          </Card>
+        </div>
       </div>
     </div>
   );
+}
+
+function authorizedHint(c) {
+  const parts = [
+    c.countersigned && `${c.countersigned} countersigned`,
+    c.mandated && `${c.mandated} mandated`,
+    c.supervised && `${c.supervised} in a chat`,
+  ].filter(Boolean);
+  return parts.join(' · ') || 'none yet';
 }
 
 const AUDIT_VERB = {
@@ -416,6 +426,7 @@ function Review({ o, loading, refresh }) {
                     <div className="cs-faint">{KIND_LABEL[e.actor.kind] || 'Agent'}</div>
                   </td>
                   <td>
+                    {verbForKey(d.verb)}{' '}
                     <a
                       href="#"
                       onClick={(ev) => {
@@ -425,7 +436,7 @@ function Review({ o, loading, refresh }) {
                     >
                       {e.issueKey}
                     </a>{' '}
-                    {d.verb} <span className="cs-muted">{d.detail}</span>
+                    <span className="cs-muted">{d.detail}</span>
                     <div className="cs-faint cs-ellipsis" style={{ maxWidth: 280 }}>
                       {e.issueSummary}
                     </div>

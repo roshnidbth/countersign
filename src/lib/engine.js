@@ -112,6 +112,8 @@ function statusMatches(list, change) {
   return list.some((s) => same(s, change.to));
 }
 
+const DOING = { transition: 'moving work between statuses', edit: 'editing fields', assign: 'assigning work', comment: 'commenting' };
+
 // Does mandate `m` cover `change` at time `change.ts`? Returns { ok, reason }.
 // `strictUses` is used for live gateway checks; historic ledger checks ignore use counts.
 export function covers(m, change, { strictUses = false } = {}) {
@@ -128,7 +130,7 @@ export function covers(m, change, { strictUses = false } = {}) {
   if (strictUses && m.maxUses && (m.uses || 0) >= m.maxUses) return { ok: false, reason: 'mandate was already used' };
   const caps = m.capabilities || [];
   if (!caps.includes(change.capability)) {
-    return { ok: false, reason: `mandate does not allow "${change.capability}"` };
+    return { ok: false, reason: `mandate does not allow ${DOING[change.capability] || change.capability}` };
   }
   if (change.capability === 'edit' && !fieldMatches(m.fields, change)) {
     return { ok: false, reason: `mandate does not allow editing ${change.field}` };
@@ -155,7 +157,7 @@ export function evaluateAgentChange(agentId, change, mandates, opts = {}) {
   return {
     verdict: VERDICT.OUT_OF_SCOPE,
     mandate: best?.m || null,
-    reason: best ? `Has a mandate, but ${best.reason}` : 'Outside every mandate',
+    reason: best ? `This agent has a mandate, but ${best.reason.replace(/^mandate /, 'it ')}` : 'Outside every mandate',
   };
 }
 
@@ -201,9 +203,12 @@ export function entriesFromHistories(issue, histories, ctx) {
   for (const h of histories || []) {
     const actor = classifyActor(h.author, ctx);
     const ts = toTs(h.created);
+    const movedStatus = (h.items || []).some((it) => same(it.field, 'status'));
     (h.items || []).forEach((it, idx) => {
       const field = it.field;
       if (!field) return;
+      // Moving to a done status makes Jira set the resolution too. That is one action, not two.
+      if (movedStatus && same(field, 'resolution')) return;
       // Countersign's own housekeeping label is not a change anyone needs to review.
       if (actor.type === 'countersign' && same(field, 'labels') && String(it.toString || '').includes('countersign-')) {
         const added = String(it.toString || '').split(' ').filter((l) => !String(it.fromString || '').split(' ').includes(l));

@@ -44,6 +44,17 @@ test('reads epoch-millisecond times from the bulk changelog API', () => {
   assert.equal(toTs('2026-12-20T10:00:00.000-0500'), Date.parse('2026-12-20T15:00:00.000Z'));
 });
 
+test('counts a status move and the resolution Jira sets with it as one change', () => {
+  const items = [
+    { field: 'resolution', fieldId: 'resolution', fromString: null, toString: 'Done' },
+    { field: 'status', fieldId: 'status', fromString: 'To Do', toString: 'Done' },
+  ];
+  const entries = entriesFromHistories(issue, [history('m1', automation, 1, items)], ctx);
+  assert.deepEqual(entries.map((e) => e.id), ['m1-1'], 'ids keep their original position');
+  const alone = entriesFromHistories(issue, [history('m2', automation, 2, [items[0]])], ctx);
+  assert.equal(alone.length, 1, 'a resolution edited on its own still counts');
+});
+
 test('maps fields to capabilities', () => {
   assert.equal(capabilityOf('status', 'status'), 'transition');
   assert.equal(capabilityOf('assignee', 'assignee'), 'assign');

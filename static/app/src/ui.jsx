@@ -171,7 +171,7 @@ export function Kpi({ label, value, hint, tone }) {
   );
 }
 
-export function Ring({ value = 0, size = 96, label = 'signed off' }) {
+export function Ring({ value = 0, size = 96, label = 'traced' }) {
   const r = size / 2 - 8;
   const c = 2 * Math.PI * r;
   const v = Math.max(0, Math.min(100, value));

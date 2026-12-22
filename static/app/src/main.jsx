@@ -43,7 +43,6 @@ function App() {
 
   if (!boot) return <Spinner label="Loading Countersign" />;
   if (type === 'jira:projectPage') return <Console boot={boot} initialProject={ext.project?.key} />;
-  if (type === 'jira:adminPage') return <Console boot={boot} adminMode />;
   return <Console boot={boot} />;
 }
 

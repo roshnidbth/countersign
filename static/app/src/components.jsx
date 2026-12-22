@@ -11,7 +11,7 @@ import {
   Dialog,
   useToast,
 } from './ui.jsx';
-import { CHANNEL_LABEL, dayLabel, clock, describeChange, describeRequest, timeAgo, timeLeft, fullDate } from './format.js';
+import { CHANNEL_LABEL, dayLabel, clock, describeChange, describeRequest, verbForKey, timeAgo, timeLeft, fullDate } from './format.js';
 
 // ---------- chain of custody timeline ----------
 
@@ -51,13 +51,13 @@ function TimelineEvent({ e, onChanged, showIssue, compact }) {
           <span className="who">{e.actor.name}</span>
           <ActorTag actor={e.actor} />
           <span className="what">
-            {d.verb}
             {showIssue ? (
               <>
-                {' '}
-                on <b>{e.issueKey}</b>
+                {verbForKey(d.verb)} <b>{e.issueKey}</b>
               </>
-            ) : null}
+            ) : (
+              d.verb
+            )}
             {d.detail ? <span className="cs-muted"> · {d.detail}</span> : null}
           </span>
           <span className="when" title={fullDate(e.ts)}>

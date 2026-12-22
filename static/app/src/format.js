@@ -90,6 +90,12 @@ export function describeChange(e) {
   }
 }
 
+// Words around the work item key: "moved KEY", "changed priority on KEY".
+export function verbForKey(verb) {
+  const bare = verb.replace(/ (it|the work item)$/, '');
+  return `${bare}${/^(moved|assigned|unassigned|created)$/.test(bare) ? '' : ' on'}`;
+}
+
 export function describeRequest(r) {
   switch (r.action) {
     case 'transition':
