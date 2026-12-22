@@ -757,6 +757,33 @@ function Mandates({ projectKey, boot, refresh, tick, suggestions, paused }) {
 
 // ---------- ledger ----------
 
+// Countersign writes who signed for what where Jira's own search can find it (see src/lib/signoff.js).
+const SEARCHES = [
+  ['Nobody signed', 'unsignedAgentChanges > 0'],
+  ['Waiting for a person', 'waitingForSignature > 0'],
+  ['I pressed go', 'pressedGo = currentUser()'],
+  ['Changed by agents', 'agentChanges > 0'],
+];
+
+function JiraSearches({ projectKey }) {
+  return (
+    <Card>
+      <h3>Search it in Jira</h3>
+      <div className="cs-muted">Countersign adds these fields to Jira’s own search. Save one as a filter to use it on a board or a dashboard.</div>
+      <div className="cs-searches cs-mt">
+        {SEARCHES.map(([label, jql]) => (
+          <button key={jql} type="button" className="cs-search" onClick={() => router.open(`/issues/?jql=${encodeURIComponent(`project = "${projectKey}" AND ${jql} ORDER BY updated DESC`)}`)}>
+            <span className="cs-strong">
+              {label} <Icon name="external" size={12} />
+            </span>
+            <code>{jql}</code>
+          </button>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function Ledger({ projectKey, tick, refresh }) {
   const res = useResource(() => call('project.ledger', { projectKey, days: 30 }), [projectKey, tick]);
   const [filter, setFilter] = useState('agents');
@@ -800,6 +827,7 @@ function Ledger({ projectKey, tick, refresh }) {
           {entries.length} change{entries.length === 1 ? '' : 's'} · {res.data.issuesScanned} work items · 30 days
         </span>
       </div>
+      <JiraSearches projectKey={projectKey} />
       <Card>
         {entries.length ? (
           <Timeline entries={entries} showIssue onChanged={() => { res.reload(); refresh(); }} />

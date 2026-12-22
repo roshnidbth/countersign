@@ -188,6 +188,7 @@ export async function getCreateIssueTypes(projectKey) {
 // ---------- issues ----------
 
 const ISSUE_FIELDS = 'summary,status,project,issuetype,priority,assignee,reporter,creator,created,updated,labels,fixVersions';
+const SIGN_OFF = 'countersign'; // the work item property that Jira indexes for search (see signoff.js)
 
 // A work item can be limited to some of the people who see its project. The app itself sees them all, so lists it
 // reads for someone else leave those out.
@@ -204,7 +205,7 @@ export async function searchIssues(jql, { who = 'user', max = 100, fields = ISSU
   const issues = [];
   let nextPageToken;
   do {
-    const body = { jql, fields: fieldsFor(who, fields), maxResults: Math.min(100, max - issues.length) };
+    const body = { jql, fields: fieldsFor(who, fields), properties: [SIGN_OFF], maxResults: Math.min(100, max - issues.length) };
     if (nextPageToken) body.nextPageToken = nextPageToken;
     const res = await jira(who, route`/rest/api/3/search/jql`, { method: 'POST', body });
     issues.push(...(res?.issues || []));
@@ -218,6 +219,16 @@ export async function bulkIssues(issueKeys, fields, who = 'user') {
   if (!issueKeys.length) return [];
   const res = await jira(who, route`/rest/api/3/issue/bulkfetch`, { method: 'POST', body: { issueIdsOrKeys: issueKeys, fields: fieldsFor(who, fields) } });
   return forReader(who, res?.issues || []);
+}
+
+// Reads work items to update their own property, so nothing is left out here and nothing is shown to anyone.
+export async function issuesForSignOff(issueKeys) {
+  const res = await jira('app', route`/rest/api/3/issue/bulkfetch`, { method: 'POST', body: { issueIdsOrKeys: issueKeys, fields: ISSUE_FIELDS.split(','), properties: [SIGN_OFF] } });
+  return res?.issues || [];
+}
+
+export async function setSignOff(issueKey, value) {
+  return jira('app', route`/rest/api/3/issue/${issueKey}/properties/${SIGN_OFF}`, { method: 'PUT', body: value });
 }
 
 export async function getChangelog(issueKey, who = 'user') {

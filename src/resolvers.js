@@ -23,6 +23,7 @@ import { withBriefs, BRIEF_FIELDS } from './lib/brief.js';
 import { requireProject, projectPermissions, issuePermissions, visibleIssues, sightOf } from './lib/access.js';
 import { cannotGrant, ownAgent, FOUR_EYES } from './lib/signrules.js';
 import { suggestMandates } from './lib/insight.js';
+import { noteSignOff, catchUpSignOffs } from './lib/signoff.js';
 import { get, keys } from './lib/store.js';
 import { delegateAgentId, operatorOf } from './lib/engine.js';
 import { errorMessage, needsConsent, toList, projectOf, GatewayError, DAY } from './lib/util.js';
@@ -151,6 +152,7 @@ export function defineResolvers(resolver) {
         listAudit({ projectKey, max: 24 }),
         get(keys.gate(projectKey)),
       ]);
+      await catchUpSignOffs(ledger, allRequests.filter((r) => r.status === 'pending'));
       const since = Date.now() - days * DAY;
       const allStops = ledger.records.stops.filter((s) => s.ts >= since).sort((a, b) => b.ts - a.ts);
       const canSee = await sightOf([...allRequests, ...allMandates, ...allAudit, ...allStops], ledger.issues.map((i) => i.key));
@@ -275,7 +277,9 @@ export function defineResolvers(resolver) {
     'requests.decide',
     safe(async (input, req) => {
       const me = await whoAmI(req);
-      return decideRequest(input, me, cloudIdOf(req));
+      const decided = await decideRequest(input, me, cloudIdOf(req));
+      await noteSignOff(decided.issueKey);
+      return decided;
     }),
   );
 
@@ -283,7 +287,9 @@ export function defineResolvers(resolver) {
     'review.change',
     safe(async (input, req) => {
       const me = await whoAmI(req);
-      return reviewChange(input, me);
+      const review = await reviewChange(input, me);
+      await noteSignOff(review.issueKey);
+      return review;
     }),
   );
 

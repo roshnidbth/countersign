@@ -38,6 +38,7 @@ export function normalizeIssue(raw) {
     updated: f.updated,
     labels: f.labels || [],
     fixVersions: (f.fixVersions || []).map((v) => ({ id: v.id, name: v.name })),
+    signOff: raw.properties?.countersign || null, // what Jira's search knows so far
   };
 }
 
@@ -105,19 +106,18 @@ function gatewayComments(issue, gateway) {
     }));
 }
 
-// Ledger for every work item updated in the last `days` days (default 30).
-export async function projectLedger(projectKey, { days = 30, max = 100, jql, who = 'user', cloudId = null } = {}) {
+// Ledger for every work item updated in the last `days` days (default 30), or the whole history of `rawIssues`.
+export async function projectLedger(projectKey, { days = 30, max = 100, jql, rawIssues = null, who = 'user', cloudId = null } = {}) {
   if (!isProjectKey(projectKey)) throw new GatewayError('That is not a Jira project key');
   const query = jql || `project = "${projectKey}" AND updated >= -${Math.max(1, Math.round(Number(days)) || 30)}d ORDER BY updated DESC`;
-  const rawIssues = await searchIssues(query, { who, max });
-  const issues = rawIssues.map(normalizeIssue);
+  const issues = (rawIssues || (await searchIssues(query, { who, max }))).map(normalizeIssue);
   const ctx = await context();
   const [logs, records, attributions] = await Promise.all([
     bulkChangelogs(issues.map((i) => i.id), who),
     loadRecords(projectKey),
     agentAttributions(cloudId, issues.map((i) => i.key), who),
   ]);
-  const since = jql ? 0 : Date.now() - days * DAY;
+  const since = jql || rawIssues ? 0 : Date.now() - days * DAY;
   const entries = [];
   for (const issue of issues) {
     const histories = logs.get(String(issue.id)) || [];

@@ -242,6 +242,11 @@ a:hover { text-decoration: underline; }
   display: inline-flex; gap: 6px; align-items: center; padding: 6px 10px; border: 1px solid var(--cs-border); border-radius: 6px; cursor: pointer;
   user-select: none;
 }
+.cs-searches { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.cs-search { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--cs-border); border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.cs-search:hover { border-color: var(--cs-link); }
+.cs-search:focus-visible { outline: 2px solid var(--cs-link); outline-offset: 2px; }
+.cs-search code { color: var(--cs-subtle); font-size: 12px; }
 .cs-check.on { border-color: var(--cs-link); background: var(--cs-info-bg); color: var(--cs-info); }
 .cs-check.small { padding: 3px 8px; font-size: 13px; }
 .cs-check.tall { flex-direction: column; align-items: flex-start; }

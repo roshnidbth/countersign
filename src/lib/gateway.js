@@ -17,6 +17,7 @@ import { pauseState, pauseWindows } from './pause.js';
 import { evaluateAgentChange, delegateAgentId, VERDICT } from './engine.js';
 import { normalizeIssue } from './ledger.js';
 import { NEEDS } from './signrules.js';
+import { noteSignOff } from './signoff.js';
 import { uid, same, adfDoc, adfText, isIssueKey, GatewayError } from './util.js';
 
 export const ACTIONS = ['transition', 'edit', 'assign', 'comment'];
@@ -190,6 +191,7 @@ export async function execute({ issue, change, value, agent, mandate, requestId 
     record.detail = detail;
     await set(key, record);
     if (mandate) await useMandate(mandate);
+    if (!requestId) await noteSignOff(issue.key); // a signed request is noted once its answer is stored
     return record;
   } catch (err) {
     record.status = 'failed';

@@ -4,11 +4,18 @@
 // Jira is asked with the person's own session. An MCP client can call before Atlassian has set one up; then the app
 // asks Jira about that person's account instead, and leaves out every work item with a restriction of its own.
 import { accountHas, bulkIssues, myIssuePermissions, myProjectPermissions } from './jira.js';
-import { GatewayError, isIssueKey, isProjectKey } from './util.js';
+import { GatewayError, isIssueKey, isProjectKey, needsConsent } from './util.js';
 import { NEEDS, SIGNER_PERMISSIONS } from './signrules.js';
 
 const noSession = (err) => [401, 403].includes(err?.status) || /consent|asUser|user context|authenticat|authori/i.test(err?.message || '');
 const notThere = (err) => [400, 404].includes(err?.status);
+
+// Without a session the app asks about the account instead, as long as Atlassian says whose account it is.
+function accountBehind(err, accountId) {
+  if (!noSession(err) || (!accountId && needsConsent(err))) throw err;
+  if (!accountId) throw new GatewayError('Atlassian did not say who is asking, so nothing was shown or changed');
+  return accountId;
+}
 
 const none = (permissions) => Object.fromEntries(permissions.map((p) => [p, false]));
 
@@ -22,7 +29,7 @@ async function permissionsOf(where, permissions, accountId) {
     return where.issueKey ? await myIssuePermissions(where.issueKey, permissions) : await myProjectPermissions(where.projectKey, permissions);
   } catch (err) {
     if (notThere(err)) return none(permissions);
-    if (!accountId || !noSession(err)) throw err;
+    accountBehind(err, accountId);
   }
   const [open, ...held] = await Promise.all([
     where.issueKey ? bulkIssues([where.issueKey], ['status'], 'app') : [where],
@@ -60,7 +67,7 @@ export async function asCaller(accountId, where, read) {
   try {
     return await read('user');
   } catch (err) {
-    if (!accountId || !noSession(err)) throw err;
+    accountBehind(err, accountId);
     await (where.issueKey ? requireSight(where.issueKey, accountId) : requireProject(where.projectKey, { accountId }));
     return read('app');
   }

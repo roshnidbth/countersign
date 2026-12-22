@@ -50,6 +50,29 @@ modules:
     - key: gate-followups
       queue: gate-followups
       function: gateFollowup
+    - key: sign-offs
+      queue: sign-offs
+      function: signOff
+  jira:entityProperty:
+    - key: countersign-sign-off
+      entityType: issue
+      propertyKey: countersign
+      values:
+        - path: agentChanges
+          type: number
+          searchAlias: agentChanges
+        - path: unsigned
+          type: number
+          searchAlias: unsignedAgentChanges
+        - path: waiting
+          type: number
+          searchAlias: waitingForSignature
+        - path: pressedGo
+          type: user
+          searchAlias: pressedGo
+        - path: pressedGoAt
+          type: date
+          searchAlias: pressedGoAt
   trigger:
     - key: countersign-watch
       function: watch
@@ -268,6 +291,8 @@ modules:
       handler: index.validateTransition
     - key: gateFollowup
       handler: index.onGateFollowup
+    - key: signOff
+      handler: index.onSignOff
     - key: csCheck
       handler: index.csCheck
     - key: csPerform

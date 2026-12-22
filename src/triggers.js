@@ -7,6 +7,7 @@ import { listMandates } from './lib/mandates.js';
 import { pauseState, pauseWindows } from './lib/pause.js';
 import { rememberAgent } from './lib/audit.js';
 import { keys, set, get } from './lib/store.js';
+import { noteSignOff } from './lib/signoff.js';
 import { uid, slug, adfDoc, adfPanel, adfText, adfMention } from './lib/util.js';
 
 const THROTTLE = 10 * 60 * 1000;
@@ -32,6 +33,7 @@ export async function onIssueEvent(event) {
     const ts = Number(event.timestamp) || Date.now();
 
     await rememberAgent(projectKey, { agentId: actor.id, agentName: actor.name, agentKind: actor.kind, channel: 'jira' });
+    await noteSignOff(issueKey);
 
     const items =
       event.eventType === 'avi:jira:created:issue'

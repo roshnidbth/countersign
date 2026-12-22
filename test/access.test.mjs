@@ -57,6 +57,7 @@ function jiraAnswers(who, path, method, body) {
   }
   if (root === 'issue') {
     if (!issues[key] || !sees(who, key)) return missing;
+    if (more === 'properties') return ((issues[key].properties = { countersign: body }), [200]);
     if (method !== 'GET') {
       if (more !== 'notify') changed.push({ who, key, what: more || 'edit', body });
       if (more === 'transitions') issues[key].fields.status = status(body.transition.id === '9' ? 'Done' : 'To Do');
@@ -96,11 +97,18 @@ const kvs = {
 };
 mock.module('@forge/kvs', { namedExports: { kvs, WhereConditions: { beginsWith: (p) => p } } });
 
+// ---------- a pretend queue ----------
+
+let queued = [];
+mock.module('@forge/events', { namedExports: { Queue: class { push = async (job) => void queued.push(job); } } });
+
 const { defineResolvers } = await import('../src/resolvers.js');
+const { onSignOff } = await import('../src/signoffs.js');
 const tools = await import('../src/actions.js');
 const { createMandate } = await import('../src/lib/mandates.js');
 const { delegateAgentId } = await import('../src/lib/engine.js');
 const { keys } = await import('../src/lib/store.js');
+const { signOffOf } = await import('../src/lib/signoff.js');
 
 const calls = new Map();
 defineResolvers({ define: (name, fn) => calls.set(name, fn) });
@@ -108,6 +116,11 @@ const ui = (who, name, payload = {}) => ((session = who), calls.get(name)({ payl
 const tool = (who, name, payload, { signedIn = true } = {}) => ((session = signedIn ? who : null), tools[name](payload, { principal: { accountId: who }, installContext: 'ari:cloud:jira::site/cloud' }));
 const requestOf = (key) => [...disk].filter(([k]) => k.startsWith('r:')).map(([, v]) => v).find((r) => r.issueKey === key);
 const ask = (who, issueKey, extra = {}) => tool(who, 'csPerform', { issueKey, action: 'transition', value: 'Done', agent: 'Bot', rationale: 'because', ...extra });
+
+const runQueue = async () => {
+  session = null; // Forge runs queues without anyone's session
+  for (const job of queued.splice(0)) await onSignOff({ body: job.body }, { installContext: 'ari:cloud:jira::site/cloud' });
+};
 
 for (const level of ['log', 'warn', 'error']) mock.method(console, level, () => {});
 
@@ -131,6 +144,7 @@ test.beforeEach(async () => {
     disk.set(keys.stop(projectKey, issueKey, Date.now(), 'S'), { id: `S-${issueKey}`, ts: Date.now(), kind: 'stopped', projectKey, issueKey, from: 'To Do', to: 'Done', actorName: 'Rule', reason: issueKey === 'OPEN-2' ? 'Initech' : 'no mandate' });
   }
   changed = [];
+  queued = [];
 });
 
 const READS = ['project.overview', 'project.ledger', 'requests.list', 'mandates.list', 'agents.list', 'audit.list'];
@@ -289,4 +303,45 @@ test('nothing is asked or changed when the work is already there', async () => {
   issues['OPEN-1'].fields.status = status('Done'); // someone moved it in the meantime
   const res = await ui('mia', 'requests.decide', { projectKey: 'OPEN', id: requestOf('OPEN-1').id, decision: 'approve' });
   assert.match(res.data.execution.error, /already in Done/);
+});
+
+test('who signed for what is written where Jira can search for it', async () => {
+  const known = (key) => issues[key].properties?.countersign;
+  await tool('mia', 'csPerform', { issueKey: 'OPEN-1', action: 'comment', value: 'Rolled out', agent: 'Bot', rationale: 'status' });
+  await runQueue();
+  assert.deepEqual(known('OPEN-1'), { agentChanges: 0, unsigned: 0, waiting: 1 });
+
+  await ui('olga', 'requests.decide', { projectKey: 'OPEN', id: requestOf('OPEN-1').id, decision: 'approve' });
+  await runQueue();
+  const signed = known('OPEN-1');
+  assert.equal(signed.pressedGo, 'olga');
+  assert.deepEqual([signed.agentChanges, signed.unsigned, signed.waiting], [1, 0, 0]);
+
+  assert.equal(known('OPEN-3'), undefined, 'work only people touch is left alone');
+  assert.equal(known('OPEN-2'), undefined, 'its request was made before the queue ran');
+  await ui('olga', 'project.overview', { projectKey: 'OPEN' });
+  assert.deepEqual(queued.map((q) => q.body.issueKeys), [['OPEN-2']], 'opening the overview catches up on what search does not know yet');
+  await runQueue();
+  assert.equal(known('OPEN-2').waiting, 1);
+  await ui('olga', 'project.overview', { projectKey: 'OPEN' });
+  assert.equal(queued.length, 0, 'and then has nothing left to do');
+});
+
+test('a sign-off names the last person who signed, and undoing a change is not signing for it', () => {
+  const change = (ts, rest) => ({ ts, actor: { type: 'agent' }, review: null, ...rest });
+  const res = signOffOf([
+    { ts: 9, actor: { type: 'human' }, verdict: 'human' },
+    change(1, { verdict: 'mandated', mandate: { grantedBy: 'mia' } }),
+    change(2, { verdict: 'countersigned', gateway: { approvedBy: 'olga' } }),
+    change(3, { verdict: 'unmandated' }),
+    change(4, { verdict: 'unmandated', review: { decision: 'reverted', byAccountId: 'vic', ts: 5 } }),
+    change(6, { verdict: 'out-of-scope', mandate: { grantedBy: 'vic' } }),
+  ], 2);
+  assert.deepEqual(res, { agentChanges: 5, unsigned: 2, waiting: 2, pressedGo: 'olga', pressedGoAt: '1970-01-01T00:00:00Z' });
+});
+
+test('without an account there is nobody to answer for, so nothing is shown', async () => {
+  session = null;
+  const res = await tools.csProvenance({ issueKey: 'OPEN-1' }, { installContext: 'ari:cloud:jira::site/cloud' }).catch((err) => err);
+  assert.doesNotMatch(JSON.stringify(res), /Public work/);
 });

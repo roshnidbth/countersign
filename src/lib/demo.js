@@ -9,6 +9,7 @@ import { recordBypass } from './gateway.js';
 import { normalizeIssue } from './ledger.js';
 import { getIssue } from './jira.js';
 import { keys, set, del } from './store.js';
+import { noteSignOff } from './signoff.js';
 import { DAY, GatewayError, projectOf } from './util.js';
 
 export const DEMO_AGENT = 'release-bot (demo)';
@@ -179,6 +180,7 @@ async function rogue(state, user) {
     note: 'Simulated: a script called the Jira API directly, skipping Countersign',
   });
   await editIssue(key, { update: { labels: [{ add: 'skip-qa' }] } }, 'app');
+  await noteSignOff(key);
   return {
     ...state,
     log: [...state.log, `nightly-cleanup-bot (demo) quietly added the label skip-qa to ${key} without asking anyone. Countersign flagged it.`],
@@ -205,6 +207,7 @@ export async function tryGate(projectKey, user) {
     await del(keys.attempt(pick.key));
   }
   await recordBypass({ issue: pick, fields: ['status'], agent, note: 'Simulated: a script moved this directly, and no workflow gate was on the transition' });
+  await noteSignOff(pick.key);
   return { stopped: false, issueKey: pick.key, to: t.to.name };
 }
 

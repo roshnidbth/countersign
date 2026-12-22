@@ -12,6 +12,7 @@ import { pauseState } from './pause.js';
 import { withBriefs } from './brief.js';
 import { issuePermissions, projectPermissions, couldSign } from './access.js';
 import { cannotDecide, cannotGrant } from './signrules.js';
+import { noteSignOff } from './signoff.js';
 
 const REQUEST_TTL = 7 * DAY;
 
@@ -112,6 +113,7 @@ export async function createRequest({ issue, change, value, rationale, agent, ch
 
   // The workflow gate runs while Jira holds the work item, so it announces the request from a queue afterwards.
   if (channel !== 'gate') await announceRequest(request);
+  await noteSignOff(issue.key);
   return { request, duplicate: false };
 }
 
