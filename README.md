@@ -8,6 +8,13 @@ AI agents, automation rules and apps now change Jira work: they move items, rais
 
 Countersign is a Forge app that answers it. Agents ask before they act, people sign with the facts in front of them, and every change made through Countersign carries that signature. Agents that don't ask are stopped at the workflow, before anything changes, or flagged within seconds.
 
+![The Countersign overview in Jira: 15 of 26 agent changes in this project trace back to a person, and one request is waiting](docs/overview.jpg)
+
+| | |
+|---|---|
+| ![In Rovo, the Countersign agent says a change is not done yet and names the person who has been asked](docs/agent-asks.jpg) | ![A request to move CHK-1 to Done, with the release, the goal and the agent's record above the Countersign button](docs/person-signs.jpg) |
+| ![On a blocked work item, an automation rule was stopped at the gate and its attempt became a request](docs/rule-stopped.jpg) | ![Jira's own search, listing the work items the current user signed for today](docs/search.jpg) |
+
 ## How it works
 
 ```mermaid
@@ -32,6 +39,7 @@ flowchart TD
 | **Chain of custody** | A timeline on every work item: changes from people's accounts, and agent changes that were countersigned, mandated, made with a person in the chat, out of scope, or authorized by nobody. Stopped attempts are there too. |
 | **Live watch** | Field edits, and moves without a gate, are checked as they happen. Changes without a mandate are flagged on the work item within seconds. People countersign after the fact, or revert in one click. |
 | **Release check** | Before shipping a fix version: does every recorded agent change trace back to a human decision? Publish the report to Confluence. |
+| **Search** | Sign-offs are fields in Jira's own search: `pressedGo = currentUser()`, `pressedGoAt >= -7d`, `unsignedAgentChanges > 0`, `waitingForSignature > 0` and `agentChanges > 0`. Save one as a filter, or build a board from it. |
 
 ## What Countersign can and can't see
 
@@ -62,7 +70,7 @@ cs-provenance  CHK-4
 
 ## Built on
 
-- **Forge** (eligible for Runs on Atlassian): Custom UI in `jira:issueContext`, `jira:issuePanel`, `jira:projectPage`, `jira:globalPage` and `jira:adminPage`; a `jira:workflowValidator` for the gate; a product `trigger` on issue created/updated; a `consumer` queue for the gate's follow-up work; Forge KVS storage. No external servers, no egress.
+- **Forge** (eligible for Runs on Atlassian): Custom UI in `jira:issueContext`, `jira:issuePanel`, `jira:projectPage`, `jira:globalPage` and `jira:adminPage`; a `jira:workflowValidator` for the gate; a product `trigger` on issue created/updated; two `consumer` queues, for the gate's follow-up work and for search; a `jira:entityProperty` that adds sign-offs to JQL; Forge KVS storage. No external servers, no egress.
 - **Rovo**: a `rovo:agent` with 7 `action` modules and a `rovo:skill`.
 - **MCP**: the same actions exposed through `rovo:mcp`, plus an open skill file, [`skills/countersign-protocol/SKILL.md`](skills/countersign-protocol/SKILL.md), that teaches any agent the protocol: check, act under a mandate, or ask.
 - **Teamwork Graph API**: `jiraWorkItemGoals` finds the goal owner who should approve; `atlassianUserInTeams` shows the approver's teams.
@@ -76,6 +84,8 @@ Where to look in the code:
 | [`src/gate.js`](src/gate.js), [`src/lib/gaterules.js`](src/lib/gaterules.js) | The workflow gate and its rules. |
 | [`src/lib/insight.js`](src/lib/insight.js) | The brief, agent track records and earned-mandate suggestions. Pure functions. |
 | [`src/lib/gateway.js`](src/lib/gateway.js) | Makes signed changes for agents and records who authorized them. |
+| [`src/lib/access.js`](src/lib/access.js), [`src/lib/signrules.js`](src/lib/signrules.js) | Who may see what, and who may sign what. |
+| [`src/lib/signoff.js`](src/lib/signoff.js) | What Jira's search knows about each work item. |
 | [`src/triggers.js`](src/triggers.js) | The live watch. |
 | [`src/actions.js`](src/actions.js) | The seven tools shared by the Rovo agent and the MCP server. |
 
@@ -87,19 +97,23 @@ Where to look in the code:
 4. **The gate** takes about a minute to add. On **Controls**, open the workflow and add the **Countersign gate** rule to the transition into Done (the exact clicks are listed there). Then press **Let a rogue script try it**: a script tries to close a work item without asking, and Jira refuses.
 5. **Pause:** press **Pause agents** at the top of the page, and see on the **Mandates** tab that nothing counts any more. Then resume.
 6. **On the work item:** open a demo item. In the right sidebar, under **Apps**, expand **Countersign**, then open **Chain of custody**.
-7. **Rovo:** open Rovo chat, switch to the **Countersign** agent, and ask *"Who pressed go on KEY-1?"* or *"Move KEY-1 to Done"*. Without a mandate it asks you to countersign instead of acting.
-8. **Teamwork Graph:** link a work item to a goal (the **Goals** field), then ask the Countersign agent to change it. The request goes to the goal's owner.
-9. **Automation:** turn on any Jira automation rule that edits a work item, trigger it, and watch Countersign flag the change. If the rule moves work through a gated transition, Jira refuses the move instead.
-10. **MCP:** Atlassian Administration → Apps → Sites → your site → Connected apps → Countersign, scroll down to Tools and click **Enable tools**, then connect your MCP client to `https://mcp.atlassian.com/forge/f8bede06-38c0-4ce4-a749-6eafd13e9dcc`. The **Connect agents** tab has ready-made setup for Claude Code and Cursor. Ask your agent to move a work item: nothing changes until a person signs.
+7. **Search:** on the **Ledger** tab, click a tile under **Search it in Jira**. Jira's own search opens with the query filled in.
+8. **Rovo:** open Rovo chat, switch to the **Countersign** agent, and ask *"Who pressed go on KEY-1?"* or *"Move KEY-1 to Done"*. Without a mandate it asks you to countersign instead of acting.
+9. **Teamwork Graph:** link a work item to a goal (the **Goals** field), then ask the Countersign agent to change it. The request goes to the goal's owner.
+10. **Automation:** turn on any Jira automation rule that edits a work item, trigger it, and watch Countersign flag the change. If the rule moves work through a gated transition, Jira refuses the move instead.
+11. **MCP:** Atlassian Administration → Apps → Sites → your site → Connected apps → Countersign, scroll down to Tools and click **Enable tools**, then connect your MCP client to `https://mcp.atlassian.com/forge/f8bede06-38c0-4ce4-a749-6eafd13e9dcc`. The **Connect agents** tab has ready-made setup for Claude Code and Cursor. Ask your agent to move a work item: nothing changes until a person signs.
 
 ## Security model
 
 - The person behind a request comes from the Forge context, never from the AI's input. The agent's own name is self-reported, so mandates bind to the operator and the name together.
 - Agents can check, act under a mandate, or ask. They cannot grant mandates or approve requests.
-- You can only delegate what you can do yourself, and only approve changes you could make yourself (checked against Jira permissions).
+- Every read, tool call and signature is checked against that person's own Jira permissions, including work items hidden by a security level. An agent never sees more than the person running it, and a mandate never lets it do more than that person could.
+- You can only sign for, decline or delegate changes you could make yourself.
+- A call from an MCP client can arrive without the person's Jira session. Countersign then asks Jira what that account may do, leaves out every work item with a restriction of its own, and treats no answer as a no.
 - Even Countersign's own login gets no free pass at the gate. Each signed move needs a short-lived pass written for that exact work item and status.
 - If Countersign fails or takes too long, people are never locked out of Jira, and agents it has recognized have to wait.
-- Optional four-eyes rule: the person operating an agent cannot countersign that agent's requests.
+- Optional four-eyes rule: the person operating an agent cannot sign for it. That covers its requests, its mandates, and signing after the fact. They can still decline or revert.
+- The search fields are for finding work, not for deciding. Anyone who can edit a work item can edit its properties, so Countersign never relies on them.
 - Grants, approvals, declines, revocations, pauses and reviews are recorded in Countersign's own audit trail.
 
 ## Develop
@@ -112,6 +126,6 @@ npm test
 forge deploy && forge install
 ```
 
-The tests cover the rules engine, the gate, pausing, the brief and the suggestions. They need only Node 22 or newer, not a Jira site.
+The tests cover the rules engine, the gate, pausing, the brief, the suggestions, who may see or sign what, and search. They run on Node 24 and don't need a Jira site.
 
 [Privacy policy](PRIVACY.md) · [MIT license](LICENSE)
