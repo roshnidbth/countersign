@@ -13,6 +13,7 @@ import {
   applyAttributions,
   toTs,
   VERDICT,
+  causedByMove,
 } from '../src/lib/engine.js';
 
 const APP = 'app-countersign';
@@ -53,6 +54,7 @@ test('counts a status move and the resolution Jira sets with it as one change', 
   assert.deepEqual(entries.map((e) => e.id), ['m1-1'], 'ids keep their original position');
   const alone = entriesFromHistories(issue, [history('m2', automation, 2, [items[0]])], ctx);
   assert.equal(alone.length, 1, 'a resolution edited on its own still counts');
+  assert.deepEqual(items.filter((it) => !causedByMove(it, items)).map((it) => it.field), ['status'], 'the live watch uses the same rule');
 });
 
 test('maps fields to capabilities', () => {

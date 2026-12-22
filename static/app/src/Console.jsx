@@ -20,9 +20,10 @@ import {
   useResource,
   useToast,
   VerdictLozenge,
+  Dialog,
 } from './ui.jsx';
-import { Timeline, RequestCard, MandateRow, ReviewActions, openGrantModal } from './components.jsx';
-import { KIND_LABEL, timeAgo, describeChange, verbForKey, fullDate } from './format.js';
+import { Timeline, RequestCard, MandateRow, ReviewActions, Suggestions, openGrantModal } from './components.jsx';
+import { KIND_LABEL, timeAgo, describeChange, verbForKey, fullDate, withStops } from './format.js';
 
 function remembered() {
   try {
@@ -39,6 +40,7 @@ export function Console({ boot, initialProject }) {
     initialProject || (saved && projects.some((p) => p.key === saved) ? saved : projects[0]?.key) || '',
   );
   const [tab, setTab] = useState('overview');
+  const [pausing, setPausing] = useState(false);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     try {
@@ -58,7 +60,7 @@ export function Console({ boot, initialProject }) {
     { id: 'ledger', label: 'Ledger', icon: 'list' },
     { id: 'releases', label: 'Releases', icon: 'rocket' },
     { id: 'connect', label: 'Connect agents', icon: 'plug' },
-    { id: 'settings', label: 'Settings', icon: 'sliders' },
+    { id: 'controls', label: 'Controls', icon: 'sliders' },
   ];
   return (
     <div className="cs-page">
@@ -83,21 +85,28 @@ export function Console({ boot, initialProject }) {
           <Button icon="refresh" onClick={refresh} loading={overview.loading} aria-label="Refresh">
             Refresh
           </Button>
+          {o && !o.pause?.active ? (
+            <Button icon="pause" onClick={() => setPausing(true)} title={`Suspend every mandate in ${projectKey} at once`}>
+              Pause agents
+            </Button>
+          ) : null}
         </div>
       </div>
+      {o?.pause?.active ? <PausedBanner projectKey={projectKey} pause={o.pause.active} onChanged={refresh} /> : null}
+      {pausing ? <PauseDialog projectKey={projectKey} mandates={o?.activeMandates || 0} onClose={() => setPausing(false)} onChanged={refresh} /> : null}
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       {!projectKey ? (
         <Empty title="No projects yet">Create a Jira project, then come back to see who pressed go.</Empty>
       ) : overview.error ? (
         <ErrorBanner error={overview.error} onRetry={overview.reload} />
       ) : tab === 'overview' ? (
-        <Overview o={o} loading={overview.loading} projectKey={projectKey} boot={boot} goTo={setTab} refresh={refresh} />
+        <Overview o={o} loading={overview.loading} projectKey={projectKey} boot={boot} goTo={setTab} refresh={refresh} onPause={() => setPausing(true)} />
       ) : tab === 'inbox' ? (
-        <Inbox projectKey={projectKey} refresh={refresh} tick={tick} />
+        <Inbox projectKey={projectKey} refresh={refresh} tick={tick} paused={Boolean(o?.pause?.active)} />
       ) : tab === 'review' ? (
         <Review o={o} loading={overview.loading} refresh={refresh} />
       ) : tab === 'mandates' ? (
-        <Mandates projectKey={projectKey} boot={boot} refresh={refresh} tick={tick} />
+        <Mandates projectKey={projectKey} boot={boot} refresh={refresh} tick={tick} suggestions={o?.suggestions} paused={Boolean(o?.pause?.active)} />
       ) : tab === 'ledger' ? (
         <Ledger projectKey={projectKey} tick={tick} refresh={refresh} />
       ) : tab === 'releases' ? (
@@ -105,15 +114,90 @@ export function Console({ boot, initialProject }) {
       ) : tab === 'connect' ? (
         <Connect boot={boot} projectKey={projectKey} />
       ) : (
-        <Settings boot={boot} />
+        <Controls boot={boot} o={o} projectKey={projectKey} refresh={refresh} />
       )}
     </div>
   );
 }
 
+// ---------- pause ----------
+
+function PausedBanner({ projectKey, pause, onChanged }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const resume = async () => {
+    setBusy(true);
+    try {
+      await call('agents.resume', { projectKey });
+      toast('Agents resumed. Their mandates count again.');
+      onChanged();
+    } catch (err) {
+      toast(err.message, 'bad');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="cs-banner bad" style={{ marginBottom: 16 }}>
+      <Icon name="pause" />
+      <div className="text">
+        <b>Agents are paused in {projectKey}.</b> {pause.byName} paused them {timeAgo(pause.from)}
+        {pause.reason ? `: “${pause.reason}”` : ''}. No mandate counts until someone resumes them. People can work as usual.
+      </div>
+      <Button small icon="play" loading={busy} onClick={resume}>
+        Resume agents
+      </Button>
+    </div>
+  );
+}
+
+function PauseDialog({ projectKey, mandates, onClose, onChanged }) {
+  const toast = useToast();
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pause = async () => {
+    setBusy(true);
+    try {
+      await call('agents.pause', { projectKey, reason });
+      toast(`Every agent in ${projectKey} is paused`);
+      onClose();
+      onChanged();
+    } catch (err) {
+      toast(err.message, 'bad');
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title={`Pause every agent in ${projectKey}?`}
+      icon="pause"
+      width={520}
+      onClose={onClose}
+      footer={
+        <>
+          <Button appearance="subtle" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button appearance="danger" icon="pause" loading={busy} onClick={pause}>
+            Pause agents
+          </Button>
+        </>
+      }
+    >
+      <p className="cs-muted" style={{ marginTop: 0 }}>
+        {mandates ? `${mandates} active mandate${mandates === 1 ? ' stops' : 's stop'} counting right away. ` : ''}Agents that ask are told to wait, the workflow gate turns all of them away, and any change an agent still makes is flagged. People are not affected.
+      </p>
+      <div className="cs-field">
+        <label htmlFor="cs-pause-reason">Why (shown to agents and in the record)</label>
+        <input id="cs-pause-reason" className="cs-input" placeholder="Release freeze" value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && pause()} />
+      </div>
+    </Dialog>
+  );
+}
+
 // ---------- overview ----------
 
-function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
+function Overview({ o, loading, projectKey, boot, goTo, refresh, onPause }) {
   const [showDemo, setShowDemo] = useState(false);
   if (!o) return <Spinner label="Reading the last 30 days of changes" />;
   const s = o.summary;
@@ -134,7 +218,9 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
             {s.needsReview
               ? `${s.needsReview} agent change${s.needsReview === 1 ? '' : 's'} went through with nobody’s sign-off. `
               : s.agentChanges
-                ? 'Every agent change was countersigned, covered by a mandate, or made with a person in the chat. '
+                ? s.authorized < s.agentChanges
+                  ? `Nobody had signed for the other ${s.agentChanges - s.authorized === 1 ? 'one' : s.agentChanges - s.authorized} when ${s.agentChanges - s.authorized === 1 ? 'it' : 'they'} happened. A person has since signed or reverted ${s.agentChanges - s.authorized === 1 ? 'it' : 'them'}. `
+                  : 'Every agent change was countersigned, covered by a mandate, or made with a person in the chat. '
                 : 'When automations, apps or AI agents start changing work here, Countersign shows who authorized each change. '}
             {o.pending.length ? `${o.pending.length} request${o.pending.length === 1 ? ' is' : 's are'} waiting for a countersign.` : ''}
           </p>
@@ -161,6 +247,8 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
         </div>
       </Card>
 
+      {demoRan ? <Tour o={o} projectKey={projectKey} goTo={goTo} onPause={onPause} onRerun={() => setShowDemo(true)} /> : null}
+
       {noAgents ? (
         <DemoCard
           projectKey={projectKey}
@@ -175,6 +263,7 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
         <Kpi label="Authorized by a person" value={s.authorized} tone="good" hint={authorizedHint(s.counts)} />
         <Kpi label="No human sign-off" value={s.needsReview} tone={s.needsReview ? 'bad' : ''} hint={`${s.reviewed} already reviewed`} />
         <Kpi label="Awaiting countersign" value={o.pending.length} tone={o.pending.length ? 'purple' : ''} hint="agents asked first" />
+        <Kpi label="Stopped at the gate" value={o.stopCount} tone={o.stopCount ? 'purple' : ''} hint={o.gate ? 'before anything changed' : 'workflow gate not in use yet'} />
         <Kpi label="Active mandates" value={o.activeMandates} hint="human signatures in force" />
       </div>
 
@@ -184,8 +273,8 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
             <h3>Latest agent activity</h3>
             <p className="cs-sub">Each change, and the person behind it</p>
             <div className="cs-mt">
-              {o.recentAgentChanges.length ? (
-                <Timeline entries={o.recentAgentChanges} showIssue compact onChanged={refresh} />
+              {o.recentAgentChanges.length || o.stops.length ? (
+                <Timeline entries={withStops(o.recentAgentChanges, o.stops).slice(0, 12)} showIssue compact onChanged={refresh} />
               ) : (
                 <p className="cs-muted">Nothing yet.</p>
               )}
@@ -204,6 +293,7 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
           </Card>
         </div>
         <div className="cs-column">
+          <Suggestions projectKey={projectKey} items={o.suggestions} onChanged={refresh} />
           <Card>
             <h3>Agents at work</h3>
             <p className="cs-sub">Trust = share of an agent’s changes a person authorized</p>
@@ -242,7 +332,7 @@ function Overview({ o, loading, projectKey, boot, goTo, refresh }) {
               {o.audit.length ? (
                 o.audit.map((a) => (
                   <div key={a.id} className="cs-mini">
-                    <Icon name={a.type.includes('denied') || a.type.includes('revoked') ? 'x' : a.type.includes('request.created') ? 'clock' : 'pen'} size={16} color="var(--cs-ink-purple)" />
+                    <Icon name={AUDIT_ICON[a.type] || 'pen'} size={16} color="var(--cs-ink-purple)" />
                     <div>
                       <b>{a.byName}</b> {AUDIT_VERB[a.type] || a.type} <span className="cs-muted">{a.subject}</span>
                       <div className="cs-faint">
@@ -272,12 +362,28 @@ function authorizedHint(c) {
   return parts.join(' · ') || 'none yet';
 }
 
+const AUDIT_ICON = {
+  'request.denied': 'x',
+  'request.closed': 'check',
+  'mandate.revoked': 'ban',
+  'request.created': 'clock',
+  'agents.paused': 'pause',
+  'agents.resumed': 'play',
+  'gate.stopped': 'gate',
+  'gate.held': 'gate',
+};
+
 const AUDIT_VERB = {
+  'agents.paused': 'paused',
+  'agents.resumed': 'resumed',
+  'gate.stopped': 'was stopped at the gate, trying to',
+  'gate.held': 'was held at the gate, trying to',
   'mandate.granted': 'granted a mandate:',
   'mandate.revoked': 'revoked a mandate:',
   'request.created': 'asked to',
   'request.approved': 'countersigned:',
   'request.denied': 'declined:',
+  'request.closed': 'closed as already done:',
   'change.reverted': 'reverted',
   'change.acknowledged': 'countersigned after the fact:',
   'report.published': 'published',
@@ -286,9 +392,9 @@ const AUDIT_VERB = {
 // ---------- demo ----------
 
 const STEP_LABEL = {
-  setup: 'Create four work items in a demo release',
+  setup: 'Create four work items in a demo release, one blocked by another',
   mandate: 'Grant release-bot a narrow, 7-day mandate',
-  agent: 'release-bot acts: one change allowed, two blocked and routed to you',
+  agent: 'release-bot acts: one change allowed, two need a signature and are routed to you',
   rogue: 'A rogue script bypasses Countersign (simulated)',
   human: 'A person makes an ordinary change',
 };
@@ -309,7 +415,7 @@ function DemoCard({ projectKey, boot, onStart, onDone }) {
         setDone((d) => [...d, step]);
         setLog(state.log || []);
       }
-      toast('Demo ready: open the Countersign inbox to decide on the requests');
+      toast('Demo ready. Your turn: five things to try');
       onDone?.();
     } catch (err) {
       toast(err.message, 'bad');
@@ -344,9 +450,116 @@ function DemoCard({ projectKey, boot, onStart, onDone }) {
   );
 }
 
+// ---------- tour: what to try after the demo ----------
+
+const isDemo = (name) => /\(demo\)/.test(name || '');
+
+function Tour({ o, projectKey, goTo, onPause, onRerun }) {
+  const key = `cs-tour-${projectKey}`;
+  const [seen, setSeen] = useState(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem(key) || '{}');
+    } catch {
+      return {};
+    }
+  });
+  const mark = (patch) => {
+    const next = { ...seen, ...patch };
+    setSeen(next);
+    try {
+      window.localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      /* storage can be unavailable inside the iframe */
+    }
+  };
+  if (seen.hidden) return null;
+  const steps = [
+    {
+      id: 'sign',
+      title: 'Sign or decline what release-bot asked for',
+      help: 'It says one item is finished. Read “Before you sign”: Jira says that item is still blocked.',
+      done: !o.pending.some((r) => isDemo(r.agentName)),
+      label: 'Open the inbox',
+      go: () => goTo('inbox'),
+    },
+    {
+      id: 'review',
+      title: 'Decide on the change nobody signed for',
+      help: 'A script added the label skip-qa without asking. Revert it, or sign for it after the fact.',
+      done: !o.reviewQueue.some((e) => isDemo(e.actor.name)),
+      label: 'See the change',
+      go: () => goTo('review'),
+    },
+    {
+      id: 'release',
+      title: 'Check whether the demo release is safe to ship',
+      help: 'It says Hold until every agent change has a person behind it, then Ready to ship.',
+      done: Boolean(seen.release),
+      label: 'Check the release',
+      go: () => {
+        mark({ release: true });
+        goTo('releases');
+      },
+    },
+    {
+      id: 'pause',
+      title: 'Pause every agent, then resume them',
+      help: 'One switch suspends every mandate in the project.',
+      done: Boolean(o.pause?.active || o.pause?.windows?.length),
+      label: 'Pause agents',
+      go: onPause,
+    },
+    {
+      id: 'gate',
+      title: 'Stop an agent before it acts',
+      help: 'Add the Countersign gate to a workflow transition, then let a rogue script try to get past it.',
+      done: Boolean(o.gate?.stopped),
+      label: 'Set up the gate',
+      go: () => goTo('controls'),
+    },
+  ];
+  const left = steps.filter((s) => !s.done).length;
+  return (
+    <Card>
+      <div className="cs-row between">
+        <div>
+          <h3>{left ? `Your turn: ${left} thing${left === 1 ? '' : 's'} to try` : 'All five done'}</h3>
+          <p className="cs-sub">
+            {left
+              ? `The demo left real requests and changes in ${projectKey}. Each step ticks itself off.`
+              : `Next, open Rovo, switch to the Countersign agent and ask “Who pressed go in ${projectKey}?”, or connect your own coding agent.`}
+          </p>
+        </div>
+        <div className="cs-row">
+          <Button small appearance="subtle" icon="refresh" onClick={onRerun}>
+            Run the demo again
+          </Button>
+          <Button small appearance="subtle" icon="x" onClick={() => mark({ hidden: true })}>
+            Hide
+          </Button>
+        </div>
+      </div>
+      <ol className="cs-tour">
+        {steps.map((s, i) => (
+          <li key={s.id} className={s.done ? 'done' : ''}>
+            <span className="dot">{s.done ? <Icon name="check" size={14} strokeWidth={3} /> : i + 1}</span>
+            <div>
+              <div className="cs-strong">{s.title}</div>
+              <div className="cs-faint">{s.help}</div>
+            </div>
+            <Button small onClick={s.go} disabled={s.id === 'pause' && Boolean(o.pause?.active)}>
+              {s.label}
+            </Button>
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
 // ---------- inbox ----------
 
-function Inbox({ projectKey, refresh, tick }) {
+function Inbox({ projectKey, refresh, tick, paused }) {
   const res = useResource(() => call('requests.list', { projectKey }), [projectKey, tick]);
   if (res.loading && !res.data) return <Spinner />;
   if (res.error) return <ErrorBanner error={res.error} onRetry={res.reload} />;
@@ -358,6 +571,12 @@ function Inbox({ projectKey, refresh, tick }) {
   };
   return (
     <div className="cs-stack">
+      {paused && pending.length ? (
+        <div className="cs-banner warn">
+          <Icon name="pause" />
+          <div className="text">Agents are paused, so nothing here can be signed until you resume them. You can still decline.</div>
+        </div>
+      ) : null}
       <div className="cs-banner purple">
         <Icon name="inbox" />
         <div className="text">
@@ -365,7 +584,7 @@ function Inbox({ projectKey, refresh, tick }) {
         </div>
       </div>
       {pending.length ? (
-        pending.map((r) => <RequestCard key={r.id} r={r} onDecided={onDecided} />)
+        pending.map((r) => <RequestCard key={r.id} r={r} onDecided={onDecided} paused={paused} />)
       ) : (
         <Empty title="Inbox zero" art="check">
           No agent is waiting for you in {projectKey}.
@@ -463,7 +682,7 @@ function Review({ o, loading, refresh }) {
 
 // ---------- mandates ----------
 
-function Mandates({ projectKey, boot, refresh, tick }) {
+function Mandates({ projectKey, boot, refresh, tick, suggestions, paused }) {
   const toast = useToast();
   const res = useResource(() => Promise.all([call('mandates.list', { projectKey }), call('agents.list', { projectKey })]), [projectKey, tick]);
   const [showAll, setShowAll] = useState(false);
@@ -504,8 +723,16 @@ function Mandates({ projectKey, boot, refresh, tick }) {
           Grant a mandate
         </Button>
       </div>
+      <Suggestions
+        projectKey={projectKey}
+        items={suggestions}
+        onChanged={() => {
+          res.reload();
+          refresh();
+        }}
+      />
       <Card>
-        <h3>In force ({active.length})</h3>
+        <h3>{paused ? 'Suspended while agents are paused' : 'In force'} ({active.length})</h3>
         {active.length ? active.map((m) => <MandateRow key={m.id} m={m} onRevoke={revoke} />) : <p className="cs-muted">No active mandates. Every agent change will need a countersign.</p>}
       </Card>
       {rest.length ? (
@@ -530,7 +757,7 @@ function Ledger({ projectKey, tick, refresh }) {
   const [filter, setFilter] = useState('agents');
   const [agent, setAgent] = useState('all');
   const entries = useMemo(() => {
-    const list = res.data?.entries || [];
+    const list = withStops(res.data?.entries, res.data?.stops);
     return list.filter((e) => {
       if (e.verdict === 'system') return false;
       if (filter === 'agents' && e.actor.type !== 'agent') return false;
@@ -660,7 +887,8 @@ function Releases({ projectKey }) {
             <div className="text">
               <b style={{ fontSize: 16 }}>{report.verdict}</b>
               <div>
-                {report.totals.workItems} work items · {report.totals.changes} changes · {report.totals.agentChanges} by agents · {report.totals.authorized} authorized by people
+                {report.totals.workItems} work items · {report.totals.changes} changes · {report.totals.agentChanges} by agents · {report.totals.authorized} authorized by people beforehand
+                {report.totals.reviewed ? ` · ${report.totals.reviewed} reviewed afterwards` : ''}
               </div>
             </div>
             <Lozenge tone={report.ready ? 'okbold' : 'badbold'}>{report.ready ? 'Ready to ship' : 'Hold'}</Lozenge>
@@ -686,7 +914,15 @@ function Releases({ projectKey }) {
                       <span className="cs-tag">{i.status}</span>
                     </td>
                     <td className="cs-num">{i.agentChanges}</td>
-                    <td>{i.signers.join(', ') || <span className="cs-faint">—</span>}</td>
+                    <td>
+                      {i.signers.join(', ')}
+                      {(i.reviewers || []).map((r) => (
+                        <div key={r} className="cs-faint">
+                          {r}
+                        </div>
+                      ))}
+                      {!i.signers.length && !i.reviewers?.length ? <span className="cs-faint">—</span> : null}
+                    </td>
                     <td>
                       {i.openFindings ? (
                         <>
@@ -833,9 +1069,9 @@ function Connect({ boot, projectKey }) {
   );
 }
 
-// ---------- settings ----------
+// ---------- controls ----------
 
-function Settings({ boot }) {
+function Controls({ boot, o, projectKey, refresh }) {
   const toast = useToast();
   const [settings, setSettings] = useState(boot.settings);
   const [busy, setBusy] = useState(false);
@@ -861,13 +1097,14 @@ function Settings({ boot }) {
     }
   };
   return (
-    <div className="cs-stack" style={{ maxWidth: 820 }}>
+    <div className="cs-stack" style={{ maxWidth: 900 }}>
       {!boot.isAdmin ? (
         <div className="cs-banner info">
           <Icon name="sliders" />
           <div className="text">Only Jira admins can change these settings.</div>
         </div>
       ) : null}
+      <GateCard boot={boot} o={o} projectKey={projectKey} refresh={refresh} holdsPeople={settings.gateHoldsPeople} busy={busy} onHold={(v) => save({ gateHoldsPeople: v })} />
       <Card>
         <h3>When an agent changes something without a mandate</h3>
         <div className="cs-checks cs-mt">
@@ -956,5 +1193,127 @@ function Settings({ boot }) {
         ))}
       </Card>
     </div>
+  );
+}
+
+// Shows what the workflow gate does, where it was last seen working, and how to turn it on.
+function GateCard({ boot, o, projectKey, refresh, holdsPeople, busy, onHold }) {
+  const toast = useToast();
+  const [trying, setTrying] = useState(false);
+  const [tried, setTried] = useState(null);
+  const gate = o?.gate;
+  const seen = gate ? Object.entries(gate.statuses || {}).sort((a, b) => b[1] - a[1]) : [];
+  const project = (boot.projects || []).find((p) => p.key === projectKey);
+  const teamManaged = project?.style === 'next-gen';
+  const workflowUrl = teamManaged ? `/jira/software/projects/${projectKey}/settings/issuetypes` : `/plugins/servlet/project-config/${projectKey}/workflows`;
+  const hasDemo = o && [...(o.recentAgentChanges || []).map((e) => e.actor.name), ...(o.recentRequests || []).map((r) => r.agentName)].some((n) => isDemo(n));
+  const attempt = async () => {
+    setTrying(true);
+    setTried(null);
+    try {
+      setTried(await call('gate.try', { projectKey }));
+      refresh();
+    } catch (err) {
+      toast(err.message, 'bad');
+    } finally {
+      setTrying(false);
+    }
+  };
+  return (
+    <Card>
+      <div className="cs-row between">
+        <h3 style={{ margin: 0 }}>
+          <Icon name="gate" size={18} color="var(--cs-ink-purple)" style={{ verticalAlign: -3, marginRight: 6 }} />
+          Workflow gate
+        </h3>
+        {seen.length ? (
+          <Lozenge tone="ok" icon="check">
+            Working on {seen.map(([name]) => `→ ${name}`).join(', ')}
+          </Lozenge>
+        ) : (
+          <Lozenge>Not seen in {projectKey} yet</Lozenge>
+        )}
+      </div>
+      <p className="cs-sub cs-mt-s">Jira asks Countersign before anything moves through a gated transition, so an agent that never asks is stopped before it changes anything.</p>
+      <div className="cs-flow">
+        <div>
+          <b>An agent with a mandate</b>
+          Goes through, and the move is recorded against that mandate.
+        </div>
+        <div>
+          <b>An agent without one</b>
+          Is stopped. Its attempt becomes a request, routed to the accountable person.
+        </div>
+        <div>
+          <b>A person</b>
+          Goes through{holdsPeople ? ', once every agent change on the work item is signed or reverted.' : '.'}
+        </div>
+      </div>
+      {gate ? (
+        <p className="cs-faint cs-mt-s">
+          {gate.checks} move{gate.checks === 1 ? '' : 's'} checked · {gate.stopped} agent{gate.stopped === 1 ? '' : 's'} stopped · {gate.held} held for a signature · last check {timeAgo(gate.lastRun)}
+        </p>
+      ) : null}
+      <label className="cs-row cs-mt">
+        <input type="checkbox" checked={Boolean(holdsPeople)} disabled={!boot.isAdmin || busy} onChange={(e) => onHold(e.target.checked)} />
+        <span>
+          <b>Hold people too</b> while an agent change on the work item has no signature
+        </span>
+      </label>
+      <div className="cs-divider" />
+      <h4 style={{ margin: '0 0 8px' }}>{seen.length ? 'Add it to another transition' : 'Turn it on (Jira admin, about a minute)'}</h4>
+      <ol className="cs-steps">
+        {teamManaged ? (
+          <li>
+            Open the work types page, pick a work type (the demo uses Task) and click <b>Edit workflow</b>.
+          </li>
+        ) : (
+          <li>
+            Open the project’s workflows and click <b>Edit workflow</b>.
+          </li>
+        )}
+        <li>
+          In the diagram, click the label on the arrow into <b>Done</b> (it usually says Any).
+        </li>
+        <li>
+          On the right, click + next to <b>Validate details</b>, pick <b>Countersign gate</b>, then Select and Add.
+        </li>
+        <li>
+          Click <b>Update workflow</b>, and Save if Jira asks.
+        </li>
+      </ol>
+      <div className="cs-row">
+        <Button icon="external" onClick={() => router.open(workflowUrl)}>
+          Open {projectKey}’s {teamManaged ? 'work types' : 'workflows'}
+        </Button>
+        {hasDemo ? (
+          <Button appearance="purple" icon="bot" loading={trying} onClick={attempt}>
+            Let a rogue script try it
+          </Button>
+        ) : null}
+      </div>
+      {tried ? (
+        <div className={`cs-banner cs-mt ${tried.stopped ? 'ok' : 'warn'}`}>
+          <Icon name={tried.stopped ? 'gate' : 'alert'} />
+          <div className="text">
+            {tried.stopped ? (
+              <>
+                <b>
+                  Jira refused to move {tried.issueKey} to {tried.to}.
+                </b>{' '}
+                What the script was told: “{tried.message}”
+              </>
+            ) : (
+              <>
+                <b>
+                  The script moved {tried.issueKey} to {tried.to}.
+                </b>{' '}
+                There is no gate on that transition yet, so Countersign could only flag it afterwards. It is waiting under Needs a decision.
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </Card>
   );
 }

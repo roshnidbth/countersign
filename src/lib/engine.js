@@ -141,8 +141,23 @@ export function covers(m, change, { strictUses = false } = {}) {
   return { ok: true, reason: 'covered' };
 }
 
+// The pause in force at time `ts`, if any. Pauses are { from, to|null, byName, reason }.
+export function pauseAt(pauses, ts = Date.now()) {
+  return (pauses || []).find((p) => ts >= p.from && (!p.to || ts < p.to)) || null;
+}
+
 // Evaluates an agent change against all mandates. Returns { verdict, mandate, reason }.
+// While agents are paused no mandate counts.
 export function evaluateAgentChange(agentId, change, mandates, opts = {}) {
+  const pause = pauseAt(opts.pauses, change.ts ?? Date.now());
+  if (pause) {
+    return {
+      verdict: VERDICT.UNMANDATED,
+      mandate: null,
+      paused: true,
+      reason: `Agents were paused by ${pause.byName || 'a teammate'}${pause.reason ? ` (${pause.reason})` : ''}`,
+    };
+  }
   const mine = mandates.filter((m) => m.agentId === agentId);
   if (mine.length === 0) {
     return { verdict: VERDICT.UNMANDATED, mandate: null, reason: 'No human has granted this agent a mandate here' };
@@ -196,6 +211,11 @@ export function toTs(value) {
   return Number.isFinite(t) ? t : 0;
 }
 
+// Moving to a done status makes Jira set the resolution too. That is one action, not two.
+export function causedByMove(item, items = []) {
+  return same(item.field, 'resolution') && items.some((it) => same(it.field, 'status'));
+}
+
 // Turns Jira change histories for one issue into flat ledger entries.
 export function entriesFromHistories(issue, histories, ctx) {
   const entries = [];
@@ -203,12 +223,10 @@ export function entriesFromHistories(issue, histories, ctx) {
   for (const h of histories || []) {
     const actor = classifyActor(h.author, ctx);
     const ts = toTs(h.created);
-    const movedStatus = (h.items || []).some((it) => same(it.field, 'status'));
     (h.items || []).forEach((it, idx) => {
       const field = it.field;
       if (!field) return;
-      // Moving to a done status makes Jira set the resolution too. That is one action, not two.
-      if (movedStatus && same(field, 'resolution')) return;
+      if (causedByMove(it, h.items)) return;
       // Countersign's own housekeeping label is not a change anyone needs to review.
       if (actor.type === 'countersign' && same(field, 'labels') && String(it.toString || '').includes('countersign-')) {
         const added = String(it.toString || '').split(' ').filter((l) => !String(it.fromString || '').split(' ').includes(l));
@@ -317,7 +335,7 @@ export function applyAttributions(entries, byIssue) {
 }
 
 // Assigns a verdict to every entry. Mutates and returns entries, newest first.
-export function judge(entries, { mandates = [], gateway = [], reviews = [] } = {}) {
+export function judge(entries, { mandates = [], gateway = [], reviews = [], pauses = [] } = {}) {
   const used = new Set();
   const reviewById = new Map(reviews.map((r) => [r.changeId, r]));
   const sorted = [...entries].sort((a, b) => a.ts - b.ts);
@@ -362,7 +380,7 @@ export function judge(entries, { mandates = [], gateway = [], reviews = [] } = {
       if (g && g.kind === 'bypass') {
         e.actor = { id: g.agentId, name: g.agentName, type: 'agent', kind: g.agentKind || 'delegate', via: 'direct API call' };
         e.gateway = g;
-        const res = evaluateAgentChange(g.agentId, e, mandates);
+        const res = evaluateAgentChange(g.agentId, e, mandates, { pauses });
         e.verdict = res.verdict === VERDICT.MANDATED ? VERDICT.MANDATED : res.verdict;
         e.mandate = res.mandate;
         e.reason = res.verdict === VERDICT.MANDATED ? res.reason : `Bypassed Countersign. ${res.reason}`;
@@ -380,7 +398,7 @@ export function judge(entries, { mandates = [], gateway = [], reviews = [] } = {
       continue;
     }
     // Agent, automation or app acting directly in Jira.
-    const res = evaluateAgentChange(e.actor.id, e, mandates);
+    const res = evaluateAgentChange(e.actor.id, e, mandates, { pauses });
     e.verdict = res.verdict;
     e.mandate = res.mandate;
     e.reason = res.reason;

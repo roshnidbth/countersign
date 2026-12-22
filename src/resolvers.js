@@ -8,6 +8,7 @@ import {
   searchUsers,
   myProjectPermissions,
   siteBaseUrl,
+  projectStatuses,
 } from './lib/jira.js';
 import { issueLedger, projectLedger, reviewQueue } from './lib/ledger.js';
 import { listMandates, createMandate, revokeMandate, describeMandate } from './lib/mandates.js';
@@ -15,10 +16,13 @@ import { listRequests, decideRequest } from './lib/requests.js';
 import { reviewChange, canRevert } from './lib/reviews.js';
 import { listReleases, releaseReport, publishReport, confluenceSpaces } from './lib/release.js';
 import { listAudit, listKnownAgents } from './lib/audit.js';
-import { runDemoStep, DEMO_STEPS } from './lib/demo.js';
-import { listValues, keys, cached, bust } from './lib/store.js';
+import { runDemoStep, tryGate, DEMO_STEPS } from './lib/demo.js';
+import { pauseState, pauseAgents, resumeAgents } from './lib/pause.js';
+import { withBriefs } from './lib/brief.js';
+import { suggestMandates } from './lib/insight.js';
+import { listValues, get, keys, bust } from './lib/store.js';
 import { delegateAgentId } from './lib/engine.js';
-import { errorMessage } from './lib/util.js';
+import { errorMessage, DAY } from './lib/util.js';
 import { APP_UUID } from './appinfo.js';
 
 const users = new Map();
@@ -103,9 +107,17 @@ export function defineResolvers(resolver) {
     'issue.ledger',
     safe(async ({ issueKey }, req) => {
       const ledger = await issueLedger(issueKey, { cloudId: cloudIdOf(req) });
-      const pending = (await listRequests(ledger.issue.projectKey, { status: 'pending' })).filter((r) => r.issueKey === ledger.issue.key);
+      const all = await listRequests(ledger.issue.projectKey);
+      const pending = await withBriefs(
+        all.filter((r) => r.status === 'pending' && r.issueKey === ledger.issue.key),
+        all,
+        { unsignedByIssue: { [ledger.issue.key]: ledger.summary.needsReview }, cloudId: cloudIdOf(req) },
+      );
+      const { records, ...rest } = ledger;
       return {
-        ...ledger,
+        ...rest,
+        stops: records.stops,
+        pause: records.pause.active,
         entries: ledger.entries.map((e) => ({ ...e, revertable: canRevert(e) })),
         pending,
         mandates: ledger.mandates.map((m) => ({ ...m, description: describeMandate(m) })),
@@ -117,12 +129,14 @@ export function defineResolvers(resolver) {
     'project.overview',
     safe(async ({ projectKey, days = 30 }, req) => {
       const ledger = await projectLedger(projectKey, { days, max: 100, cloudId: cloudIdOf(req) });
-      const [requests, mandates, audit, findings] = await Promise.all([
+      const [requests, mandates, audit, gate] = await Promise.all([
         listRequests(projectKey),
         listMandates(projectKey),
         listAudit({ projectKey, max: 12 }),
-        listValues(keys.findingPrefix(projectKey), 200),
+        get(keys.gate(projectKey)),
       ]);
+      const since = Date.now() - days * DAY;
+      const stops = ledger.records.stops.filter((s) => s.ts >= since).sort((a, b) => b.ts - a.ts);
       const queue = reviewQueue(ledger.entries);
       return {
         summary: ledger.summary,
@@ -137,7 +151,11 @@ export function defineResolvers(resolver) {
           .slice(0, 12)
           .map((e) => ({ ...e, revertable: canRevert(e) })),
         audit,
-        liveFindings: findings.slice(-10).reverse(),
+        pause: ledger.records.pause,
+        gate,
+        stops: stops.slice(0, 20),
+        stopCount: stops.length,
+        suggestions: suggestMandates({ projectKey, requests, mandates, reviews: ledger.records.reviews }),
       };
     }),
   );
@@ -148,6 +166,7 @@ export function defineResolvers(resolver) {
       const ledger = await projectLedger(projectKey, { days, max: 100, cloudId: cloudIdOf(req) });
       return {
         entries: ledger.entries.slice(0, 400).map((e) => ({ ...e, revertable: canRevert(e) })),
+        stops: ledger.records.stops,
         summary: ledger.summary,
         issuesScanned: ledger.issues.length,
       };
@@ -202,24 +221,35 @@ export function defineResolvers(resolver) {
     }),
   );
 
+  resolver.define('project.statuses', safe(async ({ projectKey }) => projectStatuses(projectKey)));
+
   resolver.define(
     'agents.list',
     safe(async ({ projectKey }) => {
-      const known = await listKnownAgents(projectKey);
-      return known;
+      const [known, requests, mandates] = await Promise.all([listKnownAgents(projectKey), listRequests(projectKey), listMandates(projectKey)]);
+      const agents = new Map(known.map((a) => [a.agentId, a]));
+      for (const x of [...requests, ...mandates]) {
+        if (!x.agentId || agents.has(x.agentId)) continue;
+        const { agentId, agentName, agentKind, delegateOf = null, delegateName = null } = x;
+        agents.set(agentId, { agentId, agentName, agentKind, delegateOf, delegateName, lastSeen: x.createdAt || 0 });
+      }
+      return [...agents.values()].sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
     }),
   );
 
   resolver.define(
     'requests.list',
-    safe(async ({ projectKey, status }) => listRequests(projectKey, { status })),
+    safe(async ({ projectKey, status }, req) => {
+      const all = await listRequests(projectKey);
+      return withBriefs(status ? all.filter((r) => r.status === status) : all, all, { cloudId: cloudIdOf(req) });
+    }),
   );
 
   resolver.define(
     'requests.decide',
     safe(async (input, req) => {
       const me = await whoAmI(req);
-      return decideRequest(input, me);
+      return decideRequest(input, me, cloudIdOf(req));
     }),
   );
 
@@ -247,6 +277,38 @@ export function defineResolvers(resolver) {
     safe(async (patch) => {
       if (!(await hasGlobalAdmin())) throw new Error('Only Jira admins can change Countersign settings');
       return saveSettings(patch);
+    }),
+  );
+
+  resolver.define(
+    'agents.pause',
+    safe(async ({ projectKey, reason }, req) => {
+      const me = await whoAmI(req);
+      const perms = await requireProjectWrite(projectKey);
+      if (!perms.EDIT_ISSUES && !perms.TRANSITION_ISSUES) throw new Error(`You need to be able to change work in ${projectKey} to pause its agents`);
+      return pauseAgents(projectKey, reason, me);
+    }),
+  );
+
+  resolver.define(
+    'agents.resume',
+    safe(async ({ projectKey }, req) => {
+      const me = await whoAmI(req);
+      const state = await pauseState(projectKey);
+      if (state.active && state.active.by !== me.accountId) {
+        const perms = await myProjectPermissions(projectKey, ['ADMINISTER_PROJECTS']);
+        if (!perms.ADMINISTER_PROJECTS) throw new Error(`Only ${state.active.byName} or an admin of ${projectKey} can resume its agents`);
+      }
+      return resumeAgents(projectKey, me);
+    }),
+  );
+
+  resolver.define(
+    'gate.try',
+    safe(async ({ projectKey }, req) => {
+      const me = await whoAmI(req);
+      await requireProjectWrite(projectKey);
+      return tryGate(projectKey, me);
     }),
   );
 

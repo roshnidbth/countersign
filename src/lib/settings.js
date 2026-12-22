@@ -13,6 +13,8 @@ export const DEFAULT_SETTINGS = {
   requireSeparateApprover: false,
   // Post a comment on the work item when an agent asks for a countersign.
   commentOnRequests: true,
+  // Workflow gate: also hold people while agent changes on the work item are unsigned.
+  gateHoldsPeople: true,
 };
 
 export async function getSettings() {
@@ -36,6 +38,7 @@ export async function saveSettings(patch) {
   }
   if (patch.requireSeparateApprover !== undefined) next.requireSeparateApprover = Boolean(patch.requireSeparateApprover);
   if (patch.commentOnRequests !== undefined) next.commentOnRequests = Boolean(patch.commentOnRequests);
+  if (patch.gateHoldsPeople !== undefined) next.gateHoldsPeople = Boolean(patch.gateHoldsPeople);
   await set(keys.settings(), next);
   return next;
 }

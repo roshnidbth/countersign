@@ -1,7 +1,7 @@
 // Countersign's own audit trail: who granted, approved, denied, revoked or reviewed what.
 // Mandates are themselves "go" decisions, so they get a chain of custody too.
 import { keys, set, list, get } from './store.js';
-import { uid, slug } from './util.js';
+import { uid } from './util.js';
 
 export async function recordAudit(event) {
   const ts = Date.now();
@@ -22,9 +22,12 @@ export async function listAudit({ projectKey, max = 200 } = {}) {
 }
 
 // Registry of agents seen per project, so people can grant mandates by picking from a list.
+// The whole id, never shortened: two agents run by the same person differ only at the end.
+const agentKey = (agentId) => String(agentId).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 300);
+
 export async function rememberAgent(projectKey, agent) {
   if (!projectKey || !agent?.agentId) return;
-  const key = keys.agent(projectKey, slug(agent.agentId));
+  const key = keys.agent(projectKey, agentKey(agent.agentId));
   const prev = (await get(key)) || {};
   const value = {
     agentId: agent.agentId,
@@ -45,5 +48,10 @@ export async function rememberAgent(projectKey, agent) {
 
 export async function listKnownAgents(projectKey) {
   const rows = await list(keys.agentPrefix(projectKey), 500);
-  return rows.map((r) => r.value).sort((a, b) => b.lastSeen - a.lastSeen);
+  const byId = new Map();
+  for (const { value } of rows) {
+    const seen = byId.get(value.agentId);
+    if (!seen || (seen.lastSeen || 0) < (value.lastSeen || 0)) byId.set(value.agentId, value);
+  }
+  return [...byId.values()].sort((a, b) => b.lastSeen - a.lastSeen);
 }

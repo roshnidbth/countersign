@@ -3,7 +3,7 @@ import { Modal } from '@forge/bridge';
 import { call } from './api.js';
 import { Button, Icon, Spinner, ErrorBanner, useResource, Empty } from './ui.jsx';
 import { Timeline, RequestCard, MandateRow, openGrantModal } from './components.jsx';
-import { describeChange, timeAgo } from './format.js';
+import { describeChange, timeAgo, withStops } from './format.js';
 
 function statusOf(data) {
   const s = data.summary;
@@ -47,7 +47,7 @@ export function IssueGlance({ issueKey }) {
   if (res.error) return <ErrorBanner error={res.error} onRetry={res.reload} />;
   const data = res.data;
   const st = statusOf(data);
-  const agentEntries = data.entries.filter((e) => e.actor.type === 'agent');
+  const agentEntries = withStops(data.entries, data.stops).filter((e) => e.actor.type === 'agent' || e.attempt);
   const activeMandates = data.mandates.filter((m) => m.state === 'active').length;
   const openChain = () => {
     const modal = new Modal({
@@ -60,6 +60,18 @@ export function IssueGlance({ issueKey }) {
   };
   return (
     <div className="cs-compact cs-stack">
+      {data.pause ? (
+        <div className="cs-glance-status bad">
+          <Icon name="pause" size={20} />
+          <div>
+            <div className="big">Agents are paused</div>
+            <div style={{ fontSize: 12 }}>
+              By {data.pause.byName}
+              {data.pause.reason ? `: ${data.pause.reason}` : ''}. Nothing can be signed until they resume.
+            </div>
+          </div>
+        </div>
+      ) : null}
       <div className={`cs-glance-status ${st.tone}`}>
         <Icon name={st.icon} size={20} />
         <div>
@@ -68,7 +80,7 @@ export function IssueGlance({ issueKey }) {
         </div>
       </div>
       {data.pending.map((r) => (
-        <RequestCard key={r.id} r={r} compact onDecided={res.reload} />
+        <RequestCard key={r.id} r={r} compact onDecided={res.reload} paused={Boolean(data.pause)} />
       ))}
       {agentEntries.length ? (
         <div>
@@ -78,11 +90,13 @@ export function IssueGlance({ issueKey }) {
             const ok = ['countersigned', 'mandated', 'supervised'].includes(e.verdict);
             return (
               <div className="cs-mini" key={e.id}>
-                <Icon name={ok ? 'check' : 'alert'} size={18} color={ok ? 'var(--cs-ok-icon)' : e.review ? 'var(--cs-subtlest)' : 'var(--cs-bad-icon)'} />
+                <Icon name={e.attempt ? 'gate' : ok ? 'check' : 'alert'} size={18} color={e.attempt ? 'var(--cs-ink-purple)' : ok ? 'var(--cs-ok-icon)' : e.review ? 'var(--cs-subtlest)' : 'var(--cs-bad-icon)'} />
                 <div>
                   <b>{e.actor.name}</b> {d.verb} {d.detail ? <span className="cs-muted">{d.detail}</span> : null}
                   <div className="cs-faint">
-                    {e.verdict === 'supervised'
+                    {e.attempt
+                      ? `${e.verdict === 'held' ? 'held' : 'stopped'} at the gate, nothing changed`
+                      : e.verdict === 'supervised'
                       ? `in a chat with ${e.attribution?.operatorName || 'a person'}`
                       : ok
                       ? `by ${e.gateway?.approvedByName || e.mandate?.grantedByName || 'a teammate'}’s sign-off`
@@ -99,7 +113,10 @@ export function IssueGlance({ issueKey }) {
       ) : null}
       {activeMandates ? (
         <div className="cs-faint">
-          <Icon name="shield" size={12} /> {activeMandates} active mandate{activeMandates === 1 ? ' covers' : 's cover'} this work item
+          <Icon name="shield" size={12} />{' '}
+          {data.pause
+            ? `${activeMandates} mandate${activeMandates === 1 ? '' : 's'} suspended while agents are paused`
+            : `${activeMandates} active mandate${activeMandates === 1 ? ' covers' : 's cover'} this work item`}
         </div>
       ) : null}
       <div className="cs-row">
@@ -122,7 +139,7 @@ export function IssueChain({ issueKey, inModal }) {
   if (res.error) return <ErrorBanner error={res.error} onRetry={res.reload} />;
   const data = res.data;
   const st = statusOf(data);
-  const entries = data.entries.filter((e) => {
+  const entries = withStops(data.entries, data.stops).filter((e) => {
     if (filter === 'agents') return e.actor.type === 'agent';
     if (filter === 'review') return (e.verdict === 'unmandated' || e.verdict === 'out-of-scope') && !e.review;
     return e.verdict !== 'system';
@@ -145,13 +162,14 @@ export function IssueChain({ issueKey, inModal }) {
           <div className="big">{st.title}</div>
           <div style={{ fontSize: 12 }}>
             {data.summary.total} changes · {data.summary.agentChanges} by agents · {data.summary.authorized} authorized by people
+            {data.stops?.length ? ` · ${data.stops.length} stopped at the gate` : ''}
           </div>
         </div>
       </div>
       {data.pending.length ? (
         <div className="cs-stack cs-mt">
           {data.pending.map((r) => (
-            <RequestCard key={r.id} r={r} onDecided={res.reload} />
+            <RequestCard key={r.id} r={r} onDecided={res.reload} paused={Boolean(data.pause)} />
           ))}
         </div>
       ) : null}

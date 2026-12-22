@@ -8,6 +8,8 @@ import { execute, resolveChange, GatewayError } from './gateway.js';
 import { getSettings } from './settings.js';
 import { uid, same, clampText, adfDoc, adfText, adfMention, adfPanel, DAY } from './util.js';
 import { describeChange } from './engine.js';
+import { pauseState } from './pause.js';
+import { withBriefs } from './brief.js';
 
 const REQUEST_TTL = 7 * DAY;
 
@@ -60,6 +62,8 @@ export async function createRequest({ issue, change, value, rationale, agent, ch
     issue,
     requesterAccountId: agent.delegateOf,
     useGraph: channel !== 'trigger',
+    // Jira calls the workflow gate without a user session, so the graph is asked as the app there.
+    graphWho: channel === 'gate' ? 'app' : 'user',
   });
   const now = Date.now();
   const request = {
@@ -75,6 +79,7 @@ export async function createRequest({ issue, change, value, rationale, agent, ch
     from: change.from ?? null,
     to: change.to ?? null,
     value: value ?? change.to ?? null,
+    toCategory: change.toCategory || null,
     rationale: clampText(rationale || 'No reason given', 600),
     agentId: agent.agentId,
     agentName: agent.agentName,
@@ -99,8 +104,19 @@ export async function createRequest({ issue, change, value, rationale, agent, ch
     requestId: request.id,
   });
 
+  // The workflow gate runs while Jira holds the work item, so it announces the request from a queue afterwards.
+  if (channel !== 'gate') await announceRequest(request);
+  return { request, duplicate: false };
+}
+
+// Tells people about a new request: a comment on the work item and an email to the approver.
+export async function announceRequest(request) {
+  const { approver } = request;
+  const issue = { key: request.issueKey };
+  const agent = { agentName: request.agentName, delegateName: request.delegateName };
   const settings = await getSettings();
-  if (settings.commentOnRequests) {
+  const comment = async () => {
+    if (!settings.commentOnRequests) return;
     try {
       const line = [
         adfText('Countersign request: ', [{ type: 'strong' }]),
@@ -108,7 +124,7 @@ export async function createRequest({ issue, change, value, rationale, agent, ch
         adfText(describeRequest(request).replace(/^./, (c) => c.toLowerCase())),
         adfText('.'),
       ];
-      const why = [adfText('Why: ', [{ type: 'strong' }]), adfText(request.rationale)];
+      const why = [adfText(request.channel === 'gate' ? 'What happened: ' : 'Why: ', [{ type: 'strong' }]), adfText(request.rationale)];
       const who = approver.accountId
         ? [adfText('Countersign needed from '), adfMention(approver.accountId, approver.displayName), adfText(` (${approver.why}).`)]
         : [adfText('Any project admin can countersign it.')];
@@ -117,8 +133,9 @@ export async function createRequest({ issue, change, value, rationale, agent, ch
     } catch (err) {
       console.warn('request comment failed', err.message);
     }
-  }
-  if (approver.accountId) {
+  };
+  const notify = async () => {
+    if (!approver.accountId) return;
     const base = await siteBaseUrl();
     await notifyUsers(
       issue.key,
@@ -126,12 +143,12 @@ export async function createRequest({ issue, change, value, rationale, agent, ch
       `${agent.agentName} wants to ${describeRequest(request)}.\nWhy: ${request.rationale}\nYou were picked because you ${approver.why.replace(/^./, (c) => c.toLowerCase())}.\nReview it: ${browseUrl(base, issue.key)}`,
       [approver.accountId],
     );
-  }
-  return { request, duplicate: false };
+  };
+  await Promise.all([comment(), notify()]);
 }
 
 // A person approves or declines a request. `decider` comes from the Forge context.
-export async function decideRequest({ projectKey, id, decision, scope = 'once', days, executeNow = true, note }, decider) {
+export async function decideRequest({ projectKey, id, decision, scope = 'once', days, executeNow = true, note }, decider, cloudId = null) {
   const r = await getRequest(projectKey, id);
   if (!r) throw new GatewayError('Request not found');
   if (r.status !== 'pending') throw new GatewayError(`This request is already ${r.status}`);
@@ -139,8 +156,17 @@ export async function decideRequest({ projectKey, id, decision, scope = 'once', 
   if (settings.requireSeparateApprover && r.delegateOf && r.delegateOf === decider.accountId) {
     throw new GatewayError('Your settings require someone other than the agent’s operator to countersign');
   }
-  // The decider must be allowed to make this change themselves.
-  const perms = await myIssuePermissions(r.issueKey, ['EDIT_ISSUES', 'TRANSITION_ISSUES', 'ASSIGN_ISSUES', 'ADD_COMMENTS']);
+  if (decision === 'approve' && (await pauseState(projectKey)).active) {
+    throw new GatewayError(`Agents are paused in ${projectKey}. Resume them before you countersign.`);
+  }
+  // The decider must be allowed to make this change themselves. What they were shown is kept with the decision.
+  const [perms, seen] = await Promise.all([
+    myIssuePermissions(r.issueKey, ['EDIT_ISSUES', 'TRANSITION_ISSUES', 'ASSIGN_ISSUES', 'ADD_COMMENTS']),
+    listRequests(projectKey)
+      .then((all) => withBriefs([r], all, { cloudId }))
+      .then(([b]) => b.brief || [])
+      .catch(() => []),
+  ]);
   const needed = { transition: 'TRANSITION_ISSUES', edit: 'EDIT_ISSUES', assign: 'ASSIGN_ISSUES', comment: 'ADD_COMMENTS' }[r.action];
   if (decision === 'approve' && needed && !perms[needed]) {
     throw new GatewayError('You need permission to make this change yourself before you can countersign it');
@@ -156,6 +182,24 @@ export async function decideRequest({ projectKey, id, decision, scope = 'once', 
     channel: r.channel,
   };
 
+  // Someone else already made the same change, so the request has nothing left to ask for.
+  if (decision === 'close') {
+    if (!seen.some((b) => b.kind === 'already')) throw new GatewayError('This request still needs an answer: countersign it or decline it');
+    const closed = { ...r, status: 'closed', decidedAt: now, decidedBy: decider.accountId, decidedByName: decider.displayName, seen };
+    await set(keys.request(r.projectKey, r.id), closed);
+    await recordAudit({
+      type: 'request.closed',
+      projectKey: r.projectKey,
+      issueKey: r.issueKey,
+      byAccountId: decider.accountId,
+      byName: decider.displayName,
+      subject: describeRequest(r),
+      detail: 'The work item was already there',
+      requestId: r.id,
+    });
+    return closed;
+  }
+
   if (decision !== 'approve') {
     const updated = {
       ...r,
@@ -164,6 +208,7 @@ export async function decideRequest({ projectKey, id, decision, scope = 'once', 
       decidedBy: decider.accountId,
       decidedByName: decider.displayName,
       note: note ? clampText(note, 400) : null,
+      seen,
     };
     await set(keys.request(r.projectKey, r.id), updated);
     await recordAudit({
@@ -209,7 +254,7 @@ export async function decideRequest({ projectKey, id, decision, scope = 'once', 
       capabilities: [r.action],
       fields: r.action === 'edit' && r.field ? [r.field] : [],
       statuses: r.action === 'transition' && r.to ? [r.to] : [],
-      reason: `Countersigned request: ${r.rationale}${note ? ` (note: ${note})` : ''}`,
+      reason: `${r.channel === 'gate' ? 'Signed after the workflow gate stopped the move' : `Countersigned request: ${r.rationale}`}${note ? ` (note: ${note})` : ''}`,
       days: scopeDays,
       maxUses: scope === 'once' ? 1 : null,
     },
@@ -230,6 +275,7 @@ export async function decideRequest({ projectKey, id, decision, scope = 'once', 
         requestId: r.id,
         approvedBy: decider,
         channel: r.channel,
+        seen,
       });
       execution = { status: 'done', detail: rec.detail, gatewayId: rec.id };
     } catch (err) {
@@ -246,6 +292,7 @@ export async function decideRequest({ projectKey, id, decision, scope = 'once', 
     scope,
     mandateId: mandate.id,
     note: note ? clampText(note, 400) : null,
+    seen,
     execution,
   };
   await set(keys.request(r.projectKey, r.id), updated);

@@ -46,6 +46,13 @@ export async function agentPerform({ issueKey, action, field, value, rationale, 
       authorizedBy: check.mandate.grantedByName,
     };
   }
+  if (check.paused) {
+    return {
+      status: 'paused',
+      message: `Not done: ${check.reason}. No agent can change work in ${issue.projectKey} until a person resumes them. Do not retry or work around this; tell the user.`,
+      issueKey: issue.key,
+    };
+  }
   const { request, duplicate } = await createRequest({
     issue,
     change,

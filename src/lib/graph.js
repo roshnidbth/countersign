@@ -59,8 +59,8 @@ query countersign_workItemGoals($id: ID!) {
   }
 }`;
 
-export async function goalsForIssue(cloudId, issueId) {
-  const data = await twg(GOALS_QUERY, { id: issueAri(cloudId, issueId) });
+export async function goalsForIssue(cloudId, issueId, who = 'user') {
+  const data = await twg(GOALS_QUERY, { id: issueAri(cloudId, issueId) }, who);
   const edges = data?.jiraWorkItemGoals?.edges || [];
   return edges
     .map((e) => e?.node)
@@ -111,7 +111,7 @@ export async function goalsForUser(accountId) {
 // Returns { accountId, displayName, why, source, goals, teams }.
 export async function suggestApprover(args) {
   const approver = await pickApprover(args);
-  if (args.useGraph !== false && approver.accountId) {
+  if (args.useGraph !== false && args.graphWho !== 'app' && approver.accountId) {
     try {
       approver.teams = (await teamsForUser(approver.accountId)).map((t) => t.name).slice(0, 3);
     } catch (err) {
@@ -121,11 +121,11 @@ export async function suggestApprover(args) {
   return approver;
 }
 
-async function pickApprover({ cloudId, issue, requesterAccountId, useGraph = true }) {
+async function pickApprover({ cloudId, issue, requesterAccountId, useGraph = true, graphWho = 'user' }) {
   let goals = [];
   if (useGraph && cloudId && issue?.id) {
     try {
-      goals = await goalsForIssue(cloudId, issue.id);
+      goals = await goalsForIssue(cloudId, issue.id, graphWho);
     } catch (err) {
       console.log('Teamwork Graph goal lookup unavailable:', err.message);
     }

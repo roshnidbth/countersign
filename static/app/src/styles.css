@@ -138,6 +138,7 @@ a:hover { text-decoration: underline; }
 .cs-btn.purple { background: var(--cs-purple-bold); color: var(--cs-inverse); }
 .cs-btn.subtle { background: transparent; }
 .cs-btn.subtle:hover { background: var(--cs-neutral); }
+.cs-btn svg { flex: none; }
 .cs-btn.small { height: 24px; padding: 0 8px; font-size: 12px; }
 .cs-btn.link { background: none; color: var(--cs-link); padding: 0; height: auto; }
 .cs-btn.link:hover { text-decoration: underline; background: none; }
@@ -153,6 +154,7 @@ a:hover { text-decoration: underline; }
 .cs-loz.bad { background: var(--cs-bad-bg); color: var(--cs-bad); }
 .cs-loz.badbold { background: var(--cs-bad-bold); color: var(--cs-inverse); }
 .cs-loz.purple { background: var(--cs-purple-bg); color: var(--cs-ink-purple); }
+.cs-loz.purplebold { background: var(--cs-purple-bold); color: var(--cs-inverse); }
 .cs-loz.info { background: var(--cs-info-bg); color: var(--cs-info); }
 .cs-tag {
   display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 3px; font-size: 12px;
@@ -185,6 +187,7 @@ a:hover { text-decoration: underline; }
 }
 .cs-event .chain.ok { border-left-color: var(--cs-ok-icon); }
 .cs-event .chain.bad { border-left-color: var(--cs-bad-icon); background: var(--cs-bad-bg); color: var(--cs-bad); }
+.cs-event .chain.stop { border-left-color: var(--cs-purple-bold); background: var(--cs-purple-bg); }
 .cs-event .chain.warn { border-left-color: var(--cs-warn-icon); background: var(--cs-warn-bg); color: var(--cs-warn); }
 .cs-event .chain b { color: var(--cs-ink); }
 .cs-event .chain.bad b, .cs-event .chain.warn b { color: inherit; }
@@ -193,7 +196,30 @@ a:hover { text-decoration: underline; }
 /* ---------- requests ---------- */
 .cs-request { border: 1px solid var(--cs-border); border-left: 4px solid var(--cs-purple-bold); border-radius: var(--cs-radius); padding: 12px 14px; background: var(--cs-raised); }
 .cs-request .quote { margin: 8px 0; padding: 8px 10px; background: var(--cs-sunken); border-radius: 6px; color: var(--cs-subtle); font-style: italic; }
+.cs-request .quote.plain { font-style: normal; }
 .cs-request .why { font-size: 12px; color: var(--cs-subtlest); }
+
+/* ---------- before you sign ---------- */
+.cs-brief { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--cs-border); border-radius: 6px; background: var(--cs-surface); }
+.cs-brief-title { font-size: 12px; font-weight: 700; color: var(--cs-subtlest); margin-bottom: 4px; }
+.cs-brief ul { list-style: none; margin: 0; padding: 0; }
+.cs-brief li { display: grid; grid-template-columns: 16px 1fr; gap: 8px; align-items: start; padding: 3px 0; font-size: 13px; color: var(--cs-subtle); }
+.cs-brief li svg { margin-top: 3px; }
+.cs-brief li.warn { color: var(--cs-warn); font-weight: 600; }
+
+/* ---------- suggestions, tour, gate ---------- */
+.cs-suggest { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 0 0; margin-top: 12px; border-top: 1px solid var(--cs-border); }
+.cs-suggest.grant > svg { color: var(--cs-ok-icon); }
+.cs-suggest.revoke > svg { color: var(--cs-bad-icon); }
+.cs-tour { list-style: none; margin: 12px 0 0; padding: 0; }
+.cs-tour li { display: grid; grid-template-columns: 24px 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--cs-border); }
+.cs-tour .dot { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; background: var(--cs-purple-bg); color: var(--cs-ink-purple); }
+.cs-tour .done .dot { background: var(--cs-ok-bold); color: var(--cs-inverse); }
+.cs-tour .done .cs-strong { color: var(--cs-subtle); font-weight: 500; }
+.cs-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.cs-flow > div { padding: 12px; border-radius: 6px; background: var(--cs-sunken); font-size: 13px; color: var(--cs-subtle); }
+.cs-flow > div b { display: block; color: var(--cs-ink); margin-bottom: 2px; }
+@media (max-width: 760px) { .cs-flow { grid-template-columns: 1fr; } .cs-tour li { grid-template-columns: 24px 1fr; } }
 
 /* ---------- tables ---------- */
 .cs-table { width: 100%; border-collapse: collapse; }
@@ -216,6 +242,7 @@ a:hover { text-decoration: underline; }
   user-select: none;
 }
 .cs-check.on { border-color: var(--cs-link); background: var(--cs-info-bg); color: var(--cs-info); }
+.cs-check.small { padding: 3px 8px; font-size: 13px; }
 .cs-help { font-size: 12px; color: var(--cs-subtlest); }
 .cs-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 @media (max-width: 640px) { .cs-form-grid { grid-template-columns: 1fr; } }

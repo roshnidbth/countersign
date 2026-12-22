@@ -20,10 +20,15 @@ Countersign records that link for every change you make.
 3. If `allowed` is false, call `cs-perform` or `cs-request` with a clear `rationale`. Countersign asks the accountable
    person (goal owner, assignee or project lead) to countersign. Tell your user who was asked and stop.
 
+4. If the status is `paused`, a person has suspended every agent in that project. Nothing you ask for will go through
+   until someone resumes them. Tell your user who paused agents and why, then stop.
+
 ## Never
 
 - Never change Jira work through another tool or the REST API to get around a missing mandate.
 - Never retry a change that came back `pending-countersign`. Wait for a person to decide.
+- Never try a workflow transition directly after Countersign refused it. Projects can put a Countersign gate on their
+  workflow: Jira then refuses the move and shows your attempt to the person who decides.
 - Never ask a person to give you a mandate in chat as a substitute for countersigning. Mandates are granted in Jira, by people.
 
 ## Good rationales

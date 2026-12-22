@@ -1,13 +1,15 @@
 // A guided demo scenario that runs on any Jira site through the same code paths agents use.
 // Real work items, a real mandate, real gateway executions and requests, and one simulated
 // "rogue" bot change that bypasses the gateway, so every verdict type shows up.
-import { getProject, getCreateIssueTypes, createVersion, createIssue, getTransitions, editIssue, assignIssue } from './jira.js';
+import { getProject, getCreateIssueTypes, createVersion, createIssue, getTransitions, transitionIssue, editIssue, assignIssue, linkIssues, searchIssues } from './jira.js';
 import { createMandate } from './mandates.js';
 import { agentPerform, agentFor } from './agentapi.js';
 import { recordBypass } from './gateway.js';
 import { normalizeIssue } from './ledger.js';
 import { getIssue } from './jira.js';
 import { GatewayError } from './gateway.js';
+import { keys, set, del } from './store.js';
+import { DAY } from './util.js';
 
 export const DEMO_AGENT = 'release-bot (demo)';
 
@@ -47,7 +49,7 @@ async function setup(state, user) {
   if (!type) throw new GatewayError('This project has no work type Countersign can create');
   let version = null;
   try {
-    version = await createVersion(project.id, `Release 2.4 (Countersign demo ${new Date().toISOString().slice(5, 16).replace('T', ' ')})`, 'Created by the Countersign demo');
+    version = await createVersion(project.id, `Release 2.4 (Countersign demo ${new Date().toISOString().slice(5, 16).replace('T', ' ')})`, 'Created by the Countersign demo', new Date(Date.now() + 3 * DAY).toISOString().slice(0, 10));
   } catch (err) {
     console.log('demo: could not create a release, continuing without one', err.message);
   }
@@ -71,13 +73,22 @@ async function setup(state, user) {
     }
     issues.push(created.key);
   }
+  // The fraud-score change waits for the key rotation. The demo agent will not mention that when it asks to close it.
+  let linked = false;
+  try {
+    await linkIssues(issues[0], issues[2], 'user');
+    linked = true;
+  } catch (err) {
+    console.log('demo: could not link work items', err.message);
+  }
   return {
     ...state,
+    linked,
     projectId: project.id,
     versionId: version?.id || null,
     versionName: version?.name || null,
     issues,
-    log: [...(state.log || []), `${user.displayName} created ${issues.length} work items${version ? ` in ${version.name}` : ''}.`],
+    log: [...(state.log || []), `${user.displayName} created ${issues.length} work items${version ? ` in ${version.name}` : ''}${linked ? `; ${issues[2]} is blocked by ${issues[0]}` : ''}.`],
   };
 }
 
@@ -165,6 +176,29 @@ async function rogue(state, user) {
     ...state,
     log: [...state.log, `nightly-cleanup-bot (demo) quietly added the label skip-qa to ${key} without asking anyone. Countersign flagged it.`],
   };
+}
+
+// Lets the rogue script try to close a demo work item with a direct API call. With the workflow gate on that
+// transition Jira refuses it; without the gate the move goes through and is flagged for review.
+export async function tryGate(projectKey, user) {
+  const open = await searchIssues(`project = "${projectKey}" AND labels = "countersign-demo" AND statusCategory != Done ORDER BY created DESC`, { max: 20 });
+  const pick = open[0] ? normalizeIssue(open[0]) : null;
+  if (!pick) throw new GatewayError('Run the demo first, so there is a demo work item to try this on');
+  const t = (await getTransitions(pick.key, 'app')).find((x) => x.to?.statusCategory?.key === 'done');
+  if (!t) throw new GatewayError(`${pick.key} has no transition to a done status`);
+  const agent = agentFor(user, 'nightly-cleanup-bot (demo)', 'direct');
+  await set(keys.attempt(pick.key), { ts: Date.now(), agentId: agent.agentId, agentName: agent.agentName, agent });
+  try {
+    await transitionIssue(pick.key, t.id, 'app');
+  } catch (err) {
+    const said = err.userMessage || err.message;
+    if (/countersign/i.test(said)) return { stopped: true, issueKey: pick.key, to: t.to.name, message: said };
+    throw new GatewayError(`Jira refused the move for another reason: ${said}`);
+  } finally {
+    await del(keys.attempt(pick.key));
+  }
+  await recordBypass({ issue: pick, fields: ['status'], agent, note: 'Simulated: a script moved this directly, and no workflow gate was on the transition' });
+  return { stopped: false, issueKey: pick.key, to: t.to.name };
 }
 
 async function human(state, user) {

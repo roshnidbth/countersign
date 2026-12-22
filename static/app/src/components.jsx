@@ -64,13 +64,26 @@ function TimelineEvent({ e, onChanged, showIssue, compact }) {
             {clock(e.ts)}
           </span>
         </div>
-        {agent || e.actor.via ? <Chain e={e} onChanged={onChanged} compact={compact} /> : null}
+        {agent || e.actor.via || e.attempt ? <Chain e={e} onChanged={onChanged} compact={compact} /> : null}
       </div>
     </li>
   );
 }
 
 function Chain({ e, onChanged, compact }) {
+  if (e.verdict === 'stopped' || e.verdict === 'held') {
+    return (
+      <div className="chain stop">
+        <div className="cs-row">
+          <VerdictLozenge verdict={e.verdict} />
+          <span>
+            <b>Nothing changed.</b> {e.reason}
+          </span>
+        </div>
+        {!compact && e.stop?.askedName ? <div className="cs-mt-s cs-faint">{e.stop.askedName} was asked to sign for it.</div> : null}
+      </div>
+    );
+  }
   if (e.verdict === 'countersigned') {
     const g = e.gateway || {};
     const m = e.mandate || g.mandateSnapshot;
@@ -101,6 +114,11 @@ function Chain({ e, onChanged, compact }) {
                 </a>
               </>
             ) : null}
+          </div>
+        ) : null}
+        {!compact && warningsIn(g.seen).length ? (
+          <div className="cs-mt-s cs-faint">
+            <Icon name="eye" size={12} /> On screen when {g.approvedByName || 'it was'} signed: {warningsIn(g.seen).join(' ')}
           </div>
         ) : null}
       </div>
@@ -196,7 +214,29 @@ export function ReviewActions({ e, onChanged }) {
 
 // ---------- countersign requests ----------
 
-export function RequestCard({ r, onDecided, compact = false }) {
+const BRIEF_ICON = { changed: 'refresh', blocked: 'ban', subtasks: 'list', unsigned: 'alert', waiting: 'link', release: 'rocket', goal: 'target', record: 'bot' };
+
+const warningsIn = (items) => (items || []).filter((i) => i.tone === 'warn').map((i) => i.text);
+
+// What the signer should know: facts from Jira, the goal, and how this agent's earlier changes turned out.
+export function Brief({ items }) {
+  if (!items?.length) return null;
+  return (
+    <div className="cs-brief">
+      <div className="cs-brief-title">Before you sign</div>
+      <ul>
+        {items.map((b) => (
+          <li key={b.kind + b.text} className={b.tone}>
+            <Icon name={BRIEF_ICON[b.kind] || 'eye'} size={14} />
+            <span>{b.text}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function RequestCard({ r, onDecided, compact = false, paused = false }) {
   const toast = useToast();
   const [busy, setBusy] = useState(null);
   const [scope, setScope] = useState('once');
@@ -218,7 +258,7 @@ export function RequestCard({ r, onDecided, compact = false }) {
             : 'Countersigned. The change was made and recorded.',
           res.execution?.status === 'failed' ? 'bad' : '',
         );
-      } else toast('Declined. The agent was told no.');
+      } else toast(decision === 'close' ? 'Closed. There was nothing left to sign.' : 'Declined. The agent was told no.');
       onDecided?.(res);
     } catch (err) {
       toast(err.message, 'bad');
@@ -227,6 +267,7 @@ export function RequestCard({ r, onDecided, compact = false }) {
     }
   };
   const pending = r.status === 'pending';
+  const already = pending && (r.brief || []).some((b) => b.kind === 'already');
   return (
     <div className="cs-request">
       <div className="cs-row">
@@ -246,7 +287,7 @@ export function RequestCard({ r, onDecided, compact = false }) {
         wants to <b>{describeRequest(r)}</b>
         {!compact && r.issueSummary ? <span className="cs-muted"> · {r.issueSummary}</span> : null}
       </div>
-      <div className="quote">“{r.rationale}”</div>
+      <div className={r.channel === 'gate' ? 'quote plain' : 'quote'}>{r.channel === 'gate' ? r.rationale : `“${r.rationale}”`}</div>
       <div className="why">
         <Icon name="sparkle" size={12} /> {r.approver?.displayName ? `Routed to ${r.approver.displayName}` : ''}
         {r.approver?.teams?.length ? ` (${r.approver.teams.join(', ')})` : ''}
@@ -256,9 +297,10 @@ export function RequestCard({ r, onDecided, compact = false }) {
         {CHANNEL_LABEL[r.channel] || r.channel} · {timeAgo(r.createdAt)}
         {r.blockedBecause && !compact ? ` · blocked because ${r.blockedBecause.replace(/^./, (c) => c.toLowerCase())}` : ''}
       </div>
+      {pending ? <Brief items={r.brief} /> : null}
       {pending ? (
         <>
-          {showOptions ? (
+          {showOptions && !already ? (
             <div className="cs-checks cs-mt-s" role="radiogroup" aria-label="Countersign scope">
               {[
                 ['once', 'Just this once'],
@@ -272,21 +314,32 @@ export function RequestCard({ r, onDecided, compact = false }) {
             </div>
           ) : null}
           <div className="cs-row cs-mt-s">
-            <Button appearance="success" icon="pen" small={compact} loading={busy === 'approve'} disabled={!!busy} onClick={() => decide('approve')}>
-              Countersign{scope === 'once' ? '' : scope === 'issue' ? ' for 7 days' : ' project-wide'}
-            </Button>
-            <Button icon="x" small={compact} loading={busy === 'deny'} disabled={!!busy} onClick={() => decide('deny')}>
-              Decline
-            </Button>
-            <Button appearance="link" small onClick={() => setShowOptions((s) => !s)}>
-              {showOptions ? 'Fewer options' : 'Scope…'}
-            </Button>
+            {already ? (
+              <Button icon="check" small={compact} loading={busy === 'close'} disabled={!!busy} onClick={() => decide('close')}>
+                Close request
+              </Button>
+            ) : (
+              <>
+                <Button appearance="success" icon="pen" small={compact} loading={busy === 'approve'} disabled={!!busy || paused} title={paused ? 'Resume agents to countersign' : undefined} onClick={() => decide('approve')}>
+                  Countersign{scope === 'once' ? '' : scope === 'issue' ? ' for 7 days' : ' project-wide'}
+                </Button>
+                <Button icon="x" small={compact} loading={busy === 'deny'} disabled={!!busy} onClick={() => decide('deny')}>
+                  Decline
+                </Button>
+                {paused ? null : (
+                  <Button appearance="link" small onClick={() => setShowOptions((s) => !s)}>
+                    {showOptions ? 'Fewer options' : 'Scope…'}
+                  </Button>
+                )}
+              </>
+            )}
           </div>
         </>
       ) : r.decidedByName ? (
         <div className="cs-faint cs-mt-s">
-          {r.status === 'approved' ? 'Countersigned' : 'Declined'} by {r.decidedByName} {timeAgo(r.decidedAt)}
+          {r.status === 'approved' ? 'Countersigned' : r.status === 'closed' ? 'Closed, already done,' : 'Declined'} by {r.decidedByName} {timeAgo(r.decidedAt)}
           {r.execution?.status === 'done' ? ' · change made' : r.execution?.status === 'failed' ? ` · change failed: ${r.execution.error}` : ''}
+          {warningsIn(r.seen).length ? ` · on screen at the time: ${warningsIn(r.seen).join(' ')}` : ''}
         </div>
       ) : null}
     </div>
@@ -339,6 +392,78 @@ export function MandateRow({ m, onRevoke }) {
   );
 }
 
+// Suggestions drawn from people's own decisions. A person still has to sign.
+export function Suggestions({ projectKey, items = [], onChanged }) {
+  const toast = useToast();
+  const store = `cs-hidden-${projectKey}`;
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem(store) || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [busy, setBusy] = useState(null);
+  const shown = items.filter((i) => !hidden.includes(i.id));
+  if (!shown.length) return null;
+  const hide = (id) => {
+    const next = [...hidden, id].slice(-50);
+    setHidden(next);
+    try {
+      window.localStorage.setItem(store, JSON.stringify(next));
+    } catch {
+      /* storage can be unavailable inside the iframe */
+    }
+  };
+  const act = async (s) => {
+    setBusy(s.id);
+    try {
+      if (s.kind === 'grant') {
+        await call('mandates.create', {
+          projectKey,
+          agentId: s.agentId,
+          agentName: s.agentName,
+          agentKind: s.agentKind,
+          delegateOf: s.delegateOf,
+          delegateName: s.delegateName,
+          capabilities: [s.capability],
+          statuses: s.capability === 'transition' ? [s.value] : [],
+          fields: s.capability === 'edit' ? [s.value] : [],
+          days: 7,
+          reason: s.reason,
+        });
+        toast(`Mandate signed: ${s.agentName} can do this without asking for 7 days`);
+      } else {
+        await call('mandates.revoke', { projectKey, id: s.mandateId });
+        toast(`Mandate revoked. ${s.agentName} has to ask again.`);
+      }
+      onChanged?.();
+    } catch (err) {
+      toast(err.message, 'bad');
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="cs-card">
+      <h3>Suggested from your signatures</h3>
+      <p className="cs-sub">Trust is earned: Countersign notices what you keep signing, and what you take back. Nothing changes until you decide.</p>
+      {shown.map((s) => (
+        <div key={s.id} className={`cs-suggest ${s.kind}`}>
+          <Icon name={s.kind === 'grant' ? 'shield' : 'undo'} size={18} />
+          <div style={{ flex: 1, minWidth: 200 }}>{s.text}</div>
+          <Button small appearance={s.kind === 'grant' ? 'success' : 'danger'} icon={s.kind === 'grant' ? 'pen' : 'ban'} loading={busy === s.id} disabled={!!busy} onClick={() => act(s)}>
+            {s.kind === 'grant' ? 'Sign a 7-day mandate' : 'Revoke its mandate'}
+          </Button>
+          <Button small appearance="subtle" onClick={() => hide(s.id)}>
+            Not now
+          </Button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const CAPS = [
   ['transition', 'Move work between statuses'],
   ['edit', 'Edit fields'],
@@ -350,7 +475,7 @@ const CAPS = [
 export function openGrantModal({ projectKey, issueKey, onClose }) {
   const modal = new Modal({
     resource: 'app',
-    size: 'medium',
+    size: 'large',
     context: { view: 'grant', projectKey, issueKey: issueKey || null },
     onClose: (payload) => onClose?.(payload),
   });
@@ -359,10 +484,14 @@ export function openGrantModal({ projectKey, issueKey, onClose }) {
 
 export function GrantModal({ projectKey, issueKey }) {
   const [agents, setAgents] = useState(null);
+  const [statuses, setStatuses] = useState([]);
   const [error, setError] = useState(null);
   React.useEffect(() => {
-    call('agents.list', { projectKey })
-      .then(setAgents)
+    Promise.all([call('agents.list', { projectKey }), call('project.statuses', { projectKey }).catch(() => [])])
+      .then(([a, s]) => {
+        setStatuses(s);
+        setAgents(a);
+      })
       .catch((err) => setError(err));
   }, [projectKey]);
   if (error) return <div className="cs-page"><div className="cs-banner bad">{error.message}</div></div>;
@@ -373,19 +502,57 @@ export function GrantModal({ projectKey, issueKey }) {
       projectKey={projectKey}
       issueKey={issueKey}
       agents={agents}
+      projectStatuses={statuses}
       onClose={() => viewApi.close()}
       onCreated={(m) => viewApi.close({ created: m.id })}
     />
   );
 }
 
-export function MandateDialog({ projectKey, issueKey, agents = [], defaultDays = 7, onClose, onCreated, inline = false }) {
+const FIELD_CHOICES = [
+  ['priority', 'Priority'],
+  ['labels', 'Labels'],
+  ['summary', 'Summary'],
+  ['duedate', 'Due date'],
+  ['description', 'Description'],
+];
+
+// Starting points for the mandates teams grant most. They only fill in the form; a person still signs.
+function templatesFor(statuses) {
+  const inProgress = statuses.filter((s) => s.category === 'indeterminate').map((s) => s.name);
+  const done = statuses.filter((s) => s.category === 'done').map((s) => s.name);
+  return [
+    inProgress.length ? { id: 'start', label: 'Start work', caps: ['transition'], statuses: inProgress.slice(0, 1), fields: [], days: 7 } : null,
+    { id: 'triage', label: 'Triage', caps: ['edit'], statuses: [], fields: ['priority', 'labels'], days: 7 },
+    inProgress.length ? { id: 'coding', label: 'Coding agent', caps: ['transition', 'comment'], statuses: inProgress, fields: [], days: 14 } : null,
+    done.length ? { id: 'close', label: 'Close finished work', caps: ['transition'], statuses: done.slice(0, 1), fields: [], days: 1 } : null,
+    { id: 'comment', label: 'Comment only', caps: ['comment'], statuses: [], fields: [], days: 30 },
+  ].filter(Boolean);
+}
+
+function Chips({ options, value, onToggle, label }) {
+  return (
+    <div className="cs-checks" role="group" aria-label={label}>
+      {options.map(([v, text]) => (
+        <span key={v} className={`cs-check small ${value.includes(v) ? 'on' : ''}`} role="checkbox" aria-checked={value.includes(v)} tabIndex={0} onClick={() => onToggle(v)} onKeyDown={(e) => e.key === 'Enter' && onToggle(v)}>
+          {value.includes(v) ? <Icon name="check" size={12} /> : null}
+          {text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+const flip = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+
+export function MandateDialog({ projectKey, issueKey, agents = [], projectStatuses = [], defaultDays = 7, onClose, onCreated, inline = false }) {
   const toast = useToast();
   const [agentChoice, setAgentChoice] = useState(agents[0] ? agents[0].agentId : '__new');
   const [newAgent, setNewAgent] = useState('');
   const [caps, setCaps] = useState(['transition']);
-  const [fields, setFields] = useState('');
-  const [statuses, setStatuses] = useState('');
+  const [fields, setFields] = useState([]);
+  const [statuses, setStatuses] = useState([]);
+  const [template, setTemplate] = useState(null);
   const [scope, setScope] = useState(issueKey ? 'issue' : 'project');
   const [days, setDays] = useState(defaultDays);
   const [reason, setReason] = useState('');
@@ -400,8 +567,8 @@ export function MandateDialog({ projectKey, issueKey, agents = [], defaultDays =
         projectKey,
         issueKey: scope === 'issue' ? issueKey : null,
         capabilities: caps,
-        fields: caps.includes('edit') ? fields : '',
-        statuses: caps.includes('transition') ? statuses : '',
+        fields: caps.includes('edit') ? fields : [],
+        statuses: caps.includes('transition') ? statuses : [],
         days: Number(days),
         reason,
         contextUrl: contextUrl || null,
@@ -461,6 +628,29 @@ export function MandateDialog({ projectKey, issueKey, agents = [], defaultDays =
           ) : null}
         </div>
         <div className="cs-field cs-span2">
+          <span className="cs-label">Start from</span>
+          <div className="cs-checks">
+            {templatesFor(projectStatuses).map((t) => (
+              <span
+                key={t.id}
+                className={`cs-check small ${template === t.id ? 'on' : ''}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  setTemplate(t.id);
+                  setCaps(t.caps);
+                  setStatuses(t.statuses);
+                  setFields(t.fields);
+                  setDays(t.days);
+                }}
+                onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.click()}
+              >
+                {t.label}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="cs-field cs-span2">
           <span className="cs-label">May</span>
           <div className="cs-checks">
             {CAPS.map(([c, label]) => (
@@ -472,15 +662,15 @@ export function MandateDialog({ projectKey, issueKey, agents = [], defaultDays =
           </div>
         </div>
         {caps.includes('transition') ? (
-          <div className="cs-field">
-            <label htmlFor="cs-statuses">Only to these statuses</label>
-            <input id="cs-statuses" className="cs-input" placeholder="In Progress, In Review (empty = any)" value={statuses} onChange={(e) => setStatuses(e.target.value)} />
+          <div className="cs-field cs-span2">
+            <span className="cs-label">Only to these statuses {statuses.length ? '' : '(none picked: any status)'}</span>
+            <Chips label="Statuses" options={projectStatuses.map((s) => [s.name, s.name])} value={statuses} onToggle={(v) => setStatuses((cur) => flip(cur, v))} />
           </div>
         ) : null}
         {caps.includes('edit') ? (
-          <div className="cs-field">
-            <label htmlFor="cs-fields">Only these fields</label>
-            <input id="cs-fields" className="cs-input" placeholder="priority, labels (empty = any)" value={fields} onChange={(e) => setFields(e.target.value)} />
+          <div className="cs-field cs-span2">
+            <span className="cs-label">Only these fields {fields.length ? '' : '(none picked: any field)'}</span>
+            <Chips label="Fields" options={FIELD_CHOICES} value={fields} onToggle={(v) => setFields((cur) => flip(cur, v))} />
           </div>
         ) : null}
         <div className="cs-field">

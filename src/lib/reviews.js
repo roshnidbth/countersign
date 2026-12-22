@@ -1,5 +1,5 @@
 // Human review of agent changes that nobody authorized: acknowledge (countersign after the fact) or revert.
-import { keys, set, get } from './store.js';
+import { keys, set, get, del } from './store.js';
 import { recordAudit } from './audit.js';
 import { getTransitions, transitionIssue, editIssue, assignIssue, myIssuePermissions } from './jira.js';
 import { issueLedger } from './ledger.js';
@@ -21,7 +21,13 @@ async function revert(entry) {
     const transitions = await getTransitions(key, 'user');
     const t = transitions.find((x) => same(x.to?.name, entry.from));
     if (!t) throw new GatewayError(`Jira has no transition back to "${entry.from}" from the current status`);
-    await transitionIssue(key, t.id, 'user');
+    // If the workflow gate guards this transition, let the person undoing an unsigned change through.
+    await set(keys.pass(key), { issueKey: key, to: t.to?.name || entry.from, toId: t.to?.id || null, ts: Date.now(), kind: 'revert' });
+    try {
+      await transitionIssue(key, t.id, 'user');
+    } finally {
+      await del(keys.pass(key));
+    }
     return `Moved ${key} back to ${entry.from}`;
   }
   if (entry.capability === 'assign') {
@@ -76,6 +82,7 @@ export async function reviewChange({ issueKey, changeId, decision, note }, by) {
     byName: by.displayName,
     ts: Date.now(),
     detail,
+    agentId: entry.actor.id,
     agentName: entry.actor.name,
     change: describeChange(entry),
   };

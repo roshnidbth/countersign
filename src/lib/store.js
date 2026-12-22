@@ -7,6 +7,10 @@
 //   g:{PROJECT}:{ISSUE}:{ts}:{id}     gateway record (a change Countersign executed or observed for an agent)
 //   v:{PROJECT}:{ISSUE}:{changeId}    review of a change (acknowledged / reverted)
 //   f:{PROJECT}:{ts}:{id}             live finding raised by the event trigger
+//   s:{PROJECT}:{ISSUE}:{ts}:{id}     a move the workflow gate stopped before it happened
+//   p:{PROJECT}                       pause state: the current pause and earlier ones
+//   gate:{PROJECT}                    where and when the workflow gate was last seen working
+//   pass:{ISSUE}                      short-lived pass: Countersign is about to make a signed move
 //   a:{PROJECT}:{agentSlug}           known agent registry
 //   e:{ts}:{id}                       Countersign's own audit trail (grants, approvals, revocations)
 //   cache:{name}                      short-lived caches
@@ -26,6 +30,12 @@ export const keys = {
   reviewPrefix: (project, issue) => (issue ? `v:${project}:${issue}:` : `v:${project}:`),
   finding: (project, ts, id) => `f:${project}:${padTs(ts)}:${id}`,
   findingPrefix: (project) => (project ? `f:${project}:` : 'f:'),
+  stop: (project, issue, ts, id) => `s:${project}:${issue}:${padTs(ts)}:${id}`,
+  stopPrefix: (project, issue) => (issue ? `s:${project}:${issue}:` : `s:${project}:`),
+  pause: (project) => `p:${project}`,
+  gate: (project) => `gate:${project}`,
+  pass: (issue) => `pass:${issue}`,
+  attempt: (issue) => `attempt:${issue}`,
   agent: (project, agentSlug) => `a:${project}:${agentSlug}`,
   agentPrefix: (project) => (project ? `a:${project}:` : 'a:'),
   audit: (ts, id) => `e:${padTs(ts)}:${id}`,

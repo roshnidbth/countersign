@@ -3,6 +3,7 @@ import { getIssue, getChangelog, getComments, searchIssues, bulkChangelogs } fro
 import { keys, listValues } from './store.js';
 import { getSettings, getAppAccount } from './settings.js';
 import { listMandates } from './mandates.js';
+import { pauseState, pauseWindows } from './pause.js';
 import {
   entriesFromHistories,
   creationEntry,
@@ -46,12 +47,14 @@ async function context() {
 }
 
 export async function loadRecords(projectKey, issueKey) {
-  const [mandates, gateway, reviews] = await Promise.all([
+  const [mandates, gateway, reviews, stops, pause] = await Promise.all([
     listMandates(projectKey),
     listValues(keys.gatewayPrefix(projectKey, issueKey), 2000),
     listValues(keys.reviewPrefix(projectKey, issueKey), 2000),
+    listValues(keys.stopPrefix(projectKey, issueKey), 500),
+    pauseState(projectKey),
   ]);
-  return { mandates, gateway, reviews };
+  return { mandates, gateway, reviews, stops, pause, pauses: pauseWindows(pause) };
 }
 
 export async function issueLedger(issueKey, { who = 'user', includeComments = true, cloudId = null } = {}) {
@@ -76,6 +79,7 @@ export async function issueLedger(issueKey, { who = 'user', includeComments = tr
     entries: judged,
     seesBuiltInAgents: attributions.available,
     summary: summarize(judged),
+    records,
     mandates: records.mandates.filter((m) => !m.issueKey || m.issueKey === issue.key),
   };
 }

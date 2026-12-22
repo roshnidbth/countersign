@@ -8,3 +8,4 @@ export const handler = resolver.getDefinitions();
 
 export { csCheck, csPerform, csRequest, csProvenance, csFindings, csRelease, csPending } from './actions.js';
 export { onIssueEvent } from './triggers.js';
+export { validateTransition, onGateFollowup } from './gate.js';

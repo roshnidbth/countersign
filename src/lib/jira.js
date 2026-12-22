@@ -129,6 +129,17 @@ export async function getProject(projectKey, who = 'app') {
   return jira(who, route`/rest/api/3/project/${projectKey}?expand=lead`);
 }
 
+// Every status work in this project can be in, once each.
+export async function projectStatuses(projectKey) {
+  const res = await jira('user', route`/rest/api/3/project/${projectKey}/statuses`);
+  const byName = new Map();
+  for (const type of res || []) {
+    for (const s of type.statuses || []) if (!byName.has(s.name)) byName.set(s.name, { id: s.id, name: s.name, category: s.statusCategory?.key || null });
+  }
+  const order = { new: 0, indeterminate: 1, done: 2 };
+  return [...byName.values()].sort((a, b) => (order[a.category] ?? 1) - (order[b.category] ?? 1));
+}
+
 export async function getVersions(projectKey) {
   const res = await jira('user', route`/rest/api/3/project/${projectKey}/versions`);
   return (res || []).map((v) => ({
@@ -140,10 +151,10 @@ export async function getVersions(projectKey) {
   }));
 }
 
-export async function createVersion(projectId, name, description) {
+export async function createVersion(projectId, name, description, releaseDate) {
   return jira('user', route`/rest/api/3/version`, {
     method: 'POST',
-    body: { projectId: Number(projectId), name, description },
+    body: { projectId: Number(projectId), name, description, ...(releaseDate ? { releaseDate } : {}) },
   });
 }
 
@@ -230,6 +241,18 @@ export async function getComments(issueKey, who = 'user') {
 export async function getTransitions(issueKey, who = 'app') {
   const res = await jira(who, route`/rest/api/3/issue/${issueKey}/transitions`);
   return res?.transitions || [];
+}
+
+export async function getStatus(statusId, who = 'app') {
+  const s = await jira(who, route`/rest/api/3/status/${statusId}`);
+  return { id: String(s.id), name: s.name, category: s.statusCategory?.key || null };
+}
+
+export async function linkIssues(blockerKey, blockedKey, who = 'user') {
+  return jira(who, route`/rest/api/3/issueLink`, {
+    method: 'POST',
+    body: { type: { name: 'Blocks' }, inwardIssue: { key: blockerKey }, outwardIssue: { key: blockedKey } },
+  });
 }
 
 export async function transitionIssue(issueKey, transitionId, who = 'app') {

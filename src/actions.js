@@ -89,10 +89,13 @@ export async function csCheck(payload, context) {
         ? `Yes. ${res.agent.agentName} may do this under ${res.mandate.grantedByName}'s mandate ${res.mandate.id}${
             res.mandate.reason ? ` ("${res.mandate.reason}")` : ''
           }. Use the perform tool to carry it out so it is recorded.`
-        : `No. ${res.reason}. Use the request tool (with a clear rationale) so the accountable person can countersign it.`,
+        : res.paused
+          ? `No. ${res.reason}. No agent can change work here until a person resumes them. Stop and tell the user.`
+          : `No. ${res.reason}. Use the request tool (with a clear rationale) so the accountable person can countersign it.`,
       issueKey: res.issue.key,
       change: { action: res.change.capability, field: res.change.field, to: res.change.to },
       mandateId: res.mandate?.id || null,
+      agentsPaused: Boolean(res.paused),
     };
   } catch (err) {
     return fail(err);

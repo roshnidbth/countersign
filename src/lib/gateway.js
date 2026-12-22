@@ -11,8 +11,9 @@ import {
   addComment,
   myIssuePermissions,
 } from './jira.js';
-import { keys, set, get } from './store.js';
+import { keys, set, get, del } from './store.js';
 import { listMandates, useMandate } from './mandates.js';
+import { pauseState, pauseWindows } from './pause.js';
 import { evaluateAgentChange, delegateAgentId, VERDICT, capabilityOf } from './engine.js';
 import { normalizeIssue } from './ledger.js';
 import { uid, same, adfDoc, adfText, isIssueKey } from './util.js';
@@ -96,6 +97,8 @@ export async function resolveChange({ issueKey, action, field, value }) {
     }
     change.to = t.to?.name || value;
     change.transitionId = t.id;
+    change.toId = t.to?.id || null;
+    change.toCategory = t.to?.statusCategory?.key || null;
     change.from = issue.status;
   }
   if (act === 'edit') {
@@ -112,8 +115,9 @@ export async function resolveChange({ issueKey, action, field, value }) {
 export async function checkAuthorization({ issueKey, action, field, value, agentName, operator }) {
   const { issue, change } = await resolveChange({ issueKey, action, field, value });
   const agentId = delegateAgentId(operator?.accountId, agentName);
-  const mandates = (await listMandates(issue.projectKey)).filter((m) => m.state === 'active');
-  const res = evaluateAgentChange(agentId, change, mandates, { strictUses: true });
+  const [all, pause] = await Promise.all([listMandates(issue.projectKey), pauseState(issue.projectKey)]);
+  const mandates = all.filter((m) => m.state === 'active');
+  const res = evaluateAgentChange(agentId, change, mandates, { strictUses: true, pauses: pauseWindows(pause) });
   let operatorCanDoIt = null;
   if (operator?.accountId && operator.canUseAsUser !== false) {
     try {
@@ -128,8 +132,9 @@ export async function checkAuthorization({ issueKey, action, field, value, agent
   }
   return {
     allowed: res.verdict === VERDICT.MANDATED && operatorCanDoIt !== false,
+    paused: Boolean(res.paused),
     verdict: res.verdict,
-    reason: operatorCanDoIt === false ? 'The person operating this agent does not have permission to do this in Jira' : res.reason,
+    reason: res.paused ? res.reason : operatorCanDoIt === false ? 'The person operating this agent does not have permission to do this in Jira' : res.reason,
     mandate: res.mandate,
     agentId,
     issue,
@@ -138,7 +143,7 @@ export async function checkAuthorization({ issueKey, action, field, value, agent
 }
 
 // Executes a change as the Countersign app and records who authorized it.
-export async function execute({ issue, change, value, agent, mandate, requestId = null, approvedBy = null, channel }) {
+export async function execute({ issue, change, value, agent, mandate, requestId = null, approvedBy = null, channel, seen = null }) {
   const ts = Date.now();
   const record = {
     id: uid('G'),
@@ -173,6 +178,7 @@ export async function execute({ issue, change, value, agent, mandate, requestId 
     requestId,
     approvedBy: approvedBy?.accountId || null,
     approvedByName: approvedBy?.displayName || null,
+    seen, // what the signer was shown when they signed
     status: 'executing',
   };
   const key = keys.gateway(issue.projectKey, issue.key, ts, record.id);
@@ -203,7 +209,13 @@ async function findAccountId(query) {
 async function applyChange(issue, change, value, record) {
   switch (change.capability) {
     case 'transition':
-      await transitionIssue(issue.key, change.transitionId, 'app');
+      // The workflow gate only lets Countersign's own account through with a pass for this exact move.
+      await set(keys.pass(issue.key), { issueKey: issue.key, to: change.to, toId: change.toId || null, ts: Date.now(), kind: 'signed', recordId: record.id });
+      try {
+        await transitionIssue(issue.key, change.transitionId, 'app');
+      } finally {
+        await del(keys.pass(issue.key));
+      }
       return `Moved ${issue.key} to ${change.to}`;
     case 'assign': {
       const accountId = value ? await findAccountId(value) : null;

@@ -5,6 +5,8 @@ export const VERDICTS = {
   supervised: { label: 'With a person', tone: 'info', short: 'With a person', icon: 'person' },
   'out-of-scope': { label: 'Out of scope', tone: 'warn', short: 'Out of scope', icon: 'alert' },
   unmandated: { label: 'No mandate', tone: 'badbold', short: 'No mandate', icon: 'alert' },
+  stopped: { label: 'Stopped at the gate', tone: 'purplebold', short: 'Stopped', icon: 'gate' },
+  held: { label: 'Held at the gate', tone: 'purple', short: 'Held', icon: 'gate' },
   system: { label: 'System', tone: '', short: 'System', icon: 'gear' },
 };
 
@@ -28,6 +30,7 @@ export const CHANNEL_LABEL = {
   direct: 'direct API call',
   jira: 'in Jira',
   agent: 'via Countersign',
+  gate: 'stopped at the workflow gate',
 };
 
 export function timeAgo(ts) {
@@ -74,6 +77,7 @@ export function fullDate(ts) {
 
 export function describeChange(e) {
   const field = (e.field || 'field').replace(/^./, (c) => c.toLowerCase());
+  if (e.attempt) return { verb: 'tried to move it', detail: `${e.from || '—'} → ${e.to || '—'}` };
   switch (e.capability) {
     case 'transition':
       return { verb: 'moved it', detail: `${e.from || '—'} → ${e.to || '—'}` };
@@ -93,7 +97,7 @@ export function describeChange(e) {
 // Words around the work item key: "moved KEY", "changed priority on KEY".
 export function verbForKey(verb) {
   const bare = verb.replace(/ (it|the work item)$/, '');
-  return `${bare}${/^(moved|assigned|unassigned|created)$/.test(bare) ? '' : ' on'}`;
+  return `${bare}${/^(moved|assigned|unassigned|created|tried to move)$/.test(bare) ? '' : ' on'}`;
 }
 
 export function describeRequest(r) {
@@ -109,6 +113,28 @@ export function describeRequest(r) {
     default:
       return `change ${r.issueKey}`;
   }
+}
+
+// Moves the workflow gate stopped, shaped like history entries so the timeline can show them in place.
+export function withStops(entries = [], stops = []) {
+  const extra = stops.map((s) => {
+    const person = s.kind === 'held';
+    return {
+      id: `stop-${s.id}`,
+      ts: s.ts,
+      issueKey: s.issueKey,
+      field: 'status',
+      capability: 'transition',
+      from: s.from,
+      to: s.to,
+      attempt: true,
+      actor: { id: s.actorId, name: s.actorName, type: person ? 'human' : 'agent', kind: person ? 'human' : s.actorKind, delegateName: s.delegateName },
+      verdict: person ? 'held' : 'stopped',
+      reason: s.reason,
+      stop: s,
+    };
+  });
+  return extra.length ? [...entries, ...extra].sort((a, b) => b.ts - a.ts) : entries;
 }
 
 const PALETTE = ['#6E5DC6', '#1D7AFC', '#22A06B', '#E2B203', '#E56910', '#C9372C', '#2898BD', '#AE4787', '#5B7F24', '#8270DB'];

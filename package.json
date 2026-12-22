@@ -6,10 +6,11 @@
   "license": "MIT",
   "scripts": {
     "build:ui": "npm --prefix static/app run build",
-    "test": "node --test test/engine.test.mjs"
+    "test": "node --test test/"
   },
   "dependencies": {
     "@forge/api": "^8.6.1",
+    "@forge/events": "^3.0.13",
     "@forge/kvs": "^2.1.5",
     "@forge/resolver": "^2.0.2"
   }

@@ -1,5 +1,5 @@
 import { keys, get, set, listValues } from './store.js';
-import { uid, DAY, toList, clampText, slug } from './util.js';
+import { uid, DAY, toList, clampText } from './util.js';
 import { CAPABILITIES, mandateState } from './engine.js';
 import { recordAudit } from './audit.js';
 
@@ -113,6 +113,3 @@ export function describeMandate(m) {
   return `${m.agentName} may ${what} in ${scope}${limit}`;
 }
 
-export function mandateAgentSlug(agentId) {
-  return slug(agentId);
-}

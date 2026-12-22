@@ -2,8 +2,9 @@
 // human mandates the moment it happens. Unauthorized ones are flagged on the work item.
 import { getSettings, getAppAccount } from './lib/settings.js';
 import { getUser, addComment, notifyUsers, getProject } from './lib/jira.js';
-import { classifyActor, evaluateAgentChange, capabilityOf, describeChange, VERDICT } from './lib/engine.js';
+import { classifyActor, evaluateAgentChange, capabilityOf, causedByMove, describeChange, VERDICT } from './lib/engine.js';
 import { listMandates } from './lib/mandates.js';
+import { pauseState, pauseWindows } from './lib/pause.js';
 import { rememberAgent } from './lib/audit.js';
 import { keys, set, get } from './lib/store.js';
 import { uid, slug, adfDoc, adfPanel, adfText, adfMention } from './lib/util.js';
@@ -35,10 +36,12 @@ export async function onIssueEvent(event) {
     const items =
       event.eventType === 'avi:jira:created:issue'
         ? [{ field: 'Work item', fieldId: null, fromString: null, toString: issue.fields?.summary || issueKey }]
-        : event.changelog?.items || [];
+        : (event.changelog?.items || []).filter((it, _, items) => !causedByMove(it, items));
     if (!items.length) return;
 
-    const mandates = (await listMandates(projectKey)).filter((m) => m.agentId === actor.id);
+    const [all, pause] = await Promise.all([listMandates(projectKey), pauseState(projectKey)]);
+    const mandates = all.filter((m) => m.agentId === actor.id);
+    const pauses = pauseWindows(pause);
     const findings = [];
     for (const it of items) {
       const change = {
@@ -51,7 +54,7 @@ export async function onIssueEvent(event) {
         capability: capabilityOf(it.field, it.fieldId),
         ts,
       };
-      const res = evaluateAgentChange(actor.id, change, mandates);
+      const res = evaluateAgentChange(actor.id, change, mandates, { pauses });
       if (res.verdict !== VERDICT.MANDATED) findings.push({ ...change, verdict: res.verdict, reason: res.reason });
     }
     if (!findings.length) return;

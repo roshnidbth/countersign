@@ -38,6 +38,18 @@ modules:
       icon: resource:icons;countersign.svg
       layout: blank
       useAsGetStarted: true
+  jira:workflowValidator:
+    - key: countersign-gate
+      name: Countersign gate
+      description: Stops automations, apps and bots from moving work through this transition without a person's sign-off, and holds work whose agent changes nobody has signed for.
+      function: gate
+      projectTypes:
+        - company-managed
+        - team-managed
+  consumer:
+    - key: gate-followups
+      queue: gate-followups
+      function: gateFollowup
   trigger:
     - key: countersign-watch
       function: watch
@@ -252,6 +264,10 @@ modules:
       handler: index.handler
     - key: watch
       handler: index.onIssueEvent
+    - key: gate
+      handler: index.validateTransition
+    - key: gateFollowup
+      handler: index.onGateFollowup
     - key: csCheck
       handler: index.csCheck
     - key: csPerform
