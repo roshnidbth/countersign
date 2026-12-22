@@ -2,7 +2,7 @@
 
 **Agents ask, people sign, and Jira shows who pressed go.**
 
-[Watch the demo (2:33)](https://youtu.be/-w2LD69b8Vw) · [![tests](https://github.com/roshnidbth/countersign/actions/workflows/tests.yml/badge.svg)](https://github.com/roshnidbth/countersign/actions/workflows/tests.yml)
+[Watch the demo (3:31)](https://youtu.be/_i1Sz89lmkA) · [![tests](https://github.com/roshnidbth/countersign/actions/workflows/tests.yml/badge.svg)](https://github.com/roshnidbth/countersign/actions/workflows/tests.yml)
 
 AI agents, automation rules and apps now change Jira work: they move items, raise priorities, close tickets. Jira shows *what* changed, and often *which* bot did it. It doesn't show *who allowed it*. So when something ships, nobody can answer a simple question: *who pressed go?*
 
@@ -38,6 +38,27 @@ flowchart TD
 - **Sees and attributes:** agents acting through Countersign (Rovo or any MCP client), Jira automation rules, Forge and Connect apps, accounts an admin marks as bots, and built-in agents such as Rovo chat, using the agent label Jira itself records.
 - **Can stop before it happens:** status changes, on transitions that have the gate. Jira has no such check for field edits, so those are flagged right after.
 - **Can't see:** an outside agent that uses a person's own login without Jira labeling it. It looks like that person. Routing agents through Countersign closes that gap.
+
+## What an MCP client sees
+
+From the log of a live test on 22 December 2026, with a separate MCP client that had no mandate. Answers are shortened.
+
+```
+cs-check       CHK-4 → In Progress
+               "No. No human has granted this agent a mandate here."
+
+cs-perform     CHK-4 → In Progress
+               "Not done yet: no human has authorized mcp-test-client to move CHK-4 to In Progress …
+                Do not retry or work around this; tell the user the change is waiting for a human."
+
+               (the assignee countersigns in Jira, and Countersign makes the move)
+
+cs-perform     CHK-4 → Done
+               "Not done yet … This agent has a mandate, but it does not allow moving to Done …"
+
+cs-provenance  CHK-4
+               "mcp-test-client moved it from To Do to In Progress: countersigned by …"
+```
 
 ## Built on
 
